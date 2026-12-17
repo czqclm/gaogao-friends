@@ -37,6 +37,8 @@ export function situation(c, menu, social, focus, observation) {
       return [board.cities[tile.city]?.name,tile.name,seat(x.owner)+'席',x.level+1+'级',owner && rentInfo(tile,x,owner,g).rent+'租']
     }),
     落点:g && [board.cities[t.city].name,t.name,t.rents],
+    本轮生活费:g?.turnUpkeep || undefined,
+    交易准备剩余秒数:g?.tradePrepareUntil ? Math.max(0,Math.ceil((g.tradePrepareUntil-(r.paused?r.pausedAt:c.now()))/1000)) : undefined,
     议价期间保留主行动:negotiating(c) || undefined,
     交易定价:menu.some(o=>o.cmd?.action==='trade') ? (newPricing(c)
       ? '按最初发起人卖出道具标价的70%、买入130%，还价不变。地产按市价，低估值方补差，等值不补。可报建议补差的50%～150%，偏离超过20%有风险，另算税费。'

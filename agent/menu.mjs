@@ -7,7 +7,7 @@ import {
 import { cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
 
 export const liveBoard = c => c.room.game?.gradedLand === false && c.legacyBoard ? c.legacyBoard : c.board
-export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity)
+export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity, g?.tradePrepareUntil || Infinity)
 export const publicMenu = menu => menu.map(({ label, risk }, i) => ({ choice:i+1, label, ...(risk && {risk}) }))
 
 // Bind the menu slot to one incoming offer for the lifetime of this revision.

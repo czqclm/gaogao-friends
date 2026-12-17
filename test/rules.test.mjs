@@ -490,7 +490,7 @@ test('model choice survives muted automatic replies and meter records token use'
   assert.deepEqual(c.sent.map(m=>m.action),['buy'])
 })
 
-test('idle hints require both advice and text permission, at most once per revision',async t=>{
+test('idle hints ignore the ordinary chat slider, at most once per opportunity',async t=>{
   for (const [chatRate,adviceRate] of [[0,100],[100,0],[50,100],[100,50],[100,100]]) {
     const {c,q,g}=table('roll',1)
     q.items=['magnet']
@@ -500,7 +500,7 @@ test('idle hints require both advice and text permission, at most once per revis
       pilot.nextScan=0
       await pilot.tick()
     }
-    assert.equal(c.sent.length,chatRate===100 && adviceRate===100?1:0)
+    assert.equal(c.sent.length,adviceRate===100?1:0)
     if (c.sent.length) assert.match(c.sent[0].text,/磁铁/)
   }
 })
@@ -647,4 +647,205 @@ test('separate accounts on the same host cannot read each other’s replay summa
   assert.notEqual(first.dir,second.dir)
   assert(first.info().review)
   assert.equal(second.info().review,undefined)
+})
+
+test('advice is sampled once per meaningful choice, independent of chat, cooldown and polling',async t=>{
+  for (const [rate,expected] of [[0,0],[33,0],[51,1],[100,1]]) {
+    const {c,q}=table('buy',1)
+    q.pos=1
+    let draws=0
+    const pilot=pilotFor(t,c,{...mockModel,idleSeconds:3,adviceRate:rate},()=>{draws++;return .5},async(_cfg,_key,state,count,social)=>{
+      const report=JSON.parse(state).空闲观察
+      assert.equal(social.task,'idle')
+      assert.equal(count,0)
+      assert.equal(report.行动人席位,2)
+      return {choice:0,text:'第2席，买下后还剩'+report.购地.买后现金+'现金，先看后面的租金。',usage:{input:22,output:7,total:29}}
+    })
+    pilot.nextTalk=Date.now()+30000
+    for(let n=0;n<4;n++){
+      pilot.nextScan=pilot.nextAdvice=0
+      pilot.quietSince=Date.now()-5000*(n+1)
+      c.time+=1000
+      await pilot.tick()
+      c.room.rev++
+      c.emit('update')
+    }
+    assert(draws<=1)
+    assert.equal(pilot.calls,expected)
+    assert.equal(c.sent.length,expected)
+    if(expected) {
+      assert.match(c.sent[0].text,/乙同学，买下后还剩/)
+      assert.equal(pilot.usage.total,29)
+    }
+  }
+})
+
+test('skip model requests on empty waits, managed seats, automated moves, and trade preparation',async t=>{
+  for(const kind of ['only-roll','managed','bot','auto','self','preparing','no-time','moving','group']){
+    const {c,q,g}=table('roll',kind==='self'?0:1)
+    if(kind!=='only-roll') q.items=['magnet']
+    if(kind==='managed') c.managed=id=>id===q.id
+    if(kind==='bot') q.bot=true
+    if(kind==='auto') q.auto=true
+    if(kind==='preparing')g.tradePrepareUntil=5000
+    if(kind==='no-time')g.deadline=c.time+200
+    if(kind==='moving')g.phase='moving'
+    if(kind==='group')g.phase='opening'
+    assert.equal(observeWait(c,Date.now()-4000),undefined,kind)
+    if(kind==='self') continue
+    const pilot=pilotFor(t,c,{...mockModel,idleSeconds:1,adviceRate:100})
+    pilot.nextScan=0
+    await pilot.tick()
+    assert.equal(pilot.calls,0,kind)
+    assert.equal(c.sent.length,0,kind)
+  }
+})
+
+test('specific, urgent tips work without any online call, including when chat is muted',async t=>{
+  const {c,q,g}=table('roll',1)
+  q.items=['magnet']
+  g.parcels=[{holder:q.id,actionsLeft:1}]
+  const pilot=pilotFor(t,c,{...mockModel,adviceRate:100,idleSeconds:3})
+  pilot.nextScan=0
+  await pilot.tick()
+  assert.equal(pilot.calls,0)
+  assert.match(c.sent[0].text,/乙同学.*磁铁.*转手/)
+  g.phase='shop'
+  g.parcels=[]
+  q.items=['guard','magnet','freeze','guard']
+  pilot.nextScan=pilot.nextAdvice=0
+  await pilot.tick()
+  assert.match(c.sent[1].text,/手牌税/)
+  assert.equal(pilot.calls,0)
+})
+
+test('advice in flight cannot post after disabling it, switching turns, or pausing',async t=>{
+  for(const cause of ['advice','interval','rev','pause']){
+    const {c,q}=table('buy',1)
+    q.pos=1
+    const pending=Promise.withResolvers()
+    const pilot=pilotFor(t,c,{...mockModel,idleSeconds:3,adviceRate:100,chatRate:100},()=>0,()=>pending.promise)
+    pilot.nextScan=0
+    const run=pilot.tick()
+    assert.equal(pilot.calls,1)
+    if(cause==='advice')pilot.config.adviceRate=0
+    if(cause==='interval')pilot.config.idleSeconds=0
+    if(cause==='rev'){c.room.rev++;c.emit('update')}
+    if(cause==='pause')pilot.pause()
+    pending.resolve({choice:0,text:'不再适用'})
+    await run
+    assert.deepEqual(c.sent,[])
+  }
+})
+
+test('opening waits for simultaneous choices, but deadlines stay responsive',async t=>{
+  const {c,g,p}=table('opening')
+  g.opening={[p.id]:{rolls:[]}}
+  const pilot=pilotFor(t,c,mockModel,()=>0,async()=>({choice:1,text:''}))
+  await pilot.tick()
+  assert.equal(pilot.calls,0)
+  c.room.rev++
+  c.emit('update')
+  await pilot.tick()
+  assert.equal(pilot.calls,0)
+  g.deadline=c.time+2500
+  await pilot.tick()
+  assert.equal(pilot.calls,1)
+  assert.equal(c.sent[0].action,'openingRoll')
+})
+
+test('events during movement coalesce into one action, and harmless feedback stays local',async t=>{
+  const {c,g}=table('moving')
+  const inputs=[]
+  const pilot=pilotFor(t,c,{...mockModel,chatRate:100},()=>0,async(_cfg,_key,state)=>{inputs.push(JSON.parse(state));return {choice:1,text:''}})
+  for(const [priority,text] of [[2,'落地'],[5,'重租'],[3,'买地']]){
+    c.emit('table',[{actor:2,kind:'rent',priority,text}])
+    pilot.focus.ready=0
+    await pilot.tick()
+  }
+  assert.equal(pilot.calls,0)
+  g.phase='buy'
+  c.room.rev++
+  c.emit('update')
+  await pilot.tick()
+  assert.equal(inputs.length,1)
+  assert.equal(inputs[0].本次关注,'重租')
+  assert.equal(c.sent[0].action,'buy')
+  const other=table('roll',1).c
+  const local=pilotFor(t,other,{...mockModel,chatRate:100})
+  other.emit('table',[{actor:2,kind:'property',priority:3,text:'买地',place:'测试格'}])
+  local.focus.ready=0
+  await local.tick()
+  assert.equal(local.calls,0)
+  assert.match(other.sent[0].text,/测试格/)
+})
+
+test('single mandatory rolls and the last animation before settlement start no model requests',async t=>{
+  const {c,g}=table('roll')
+  const pilot=pilotFor(t,c,{...mockModel,chatRate:100})
+  await pilot.tick()
+  assert.equal(pilot.calls,0)
+  assert.equal(c.sent[0].action,'roll')
+  g.phase='moving'
+  c.emit('table',[{actor:2,kind:'rent',priority:5,text:'刚结算'}])
+  pilot.focus.ready=0
+  await pilot.tick()
+  g.phase='over'
+  c.room.rev++
+  c.emit('update')
+  await pilot.tick()
+  assert.equal(pilot.calls,0)
+  assert.equal(pilot.focus,null)
+})
+
+test('upkeep and trade preparation use the current server snapshot',()=>{
+  const {c,g}=table()
+  g.turnUpkeep=40
+  g.tradePrepareUntil=c.now()+10000
+  const data=JSON.parse(situation(c,choices(c),false))
+  assert.equal(data.本轮生活费,40)
+  assert.equal(data.交易准备剩余秒数,10)
+  c.time=g.tradePrepareUntil+1
+  assert.deepEqual(choices(c),[])
+})
+
+test('a question superseding a tip records its cancellation separately from known usage',async t=>{
+  const {c,q}=table('buy',1)
+  q.pos=1
+  const pilot=pilotFor(t,c,{...mockModel,adviceRate:100,idleSeconds:1,chatRate:100},()=>0,
+    async(_cfg,_key,_state,_count,social,signal)=>{
+      if(social.task==='idle') return new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+      return {choice:0,text:'先看买后的余额。',seenSeq:[social.replySeq],usage:{input:55,output:5,total:60}}
+    })
+  pilot.nextScan=0
+  const run=pilot.tick()
+  assert.equal(pilot.usage.byPurpose.操作建议.pending,1)
+  hello(c,q)
+  await run
+  await pilot.tick()
+  const usage=pilot.usage
+  assert.equal(usage.cancelled,1)
+  assert.equal(usage.unknown,1)
+  assert.equal(usage.byPurpose.操作建议.cancelled,1)
+  assert.equal(usage.byPurpose.操作建议.unknown,1)
+  assert.equal(usage.byPurpose.聊天回复.total,60)
+  assert.equal(c.chats.at(-1).modelSeen,true)
+  assert.match(pilot.records.at(-1).cancelReason,/消息/)
+  for(const k of ['total','calls','pending','unknown','cancelled']) {
+    assert.equal(Object.values(usage.byPurpose).reduce((n,g)=>n+g[k],0),usage[k])
+  }
+  assert.equal(c.sent.length,1)
+})
+
+test('combined action and reaction count once, even as the room advances on submission',async t=>{
+  const {c}=table('buy')
+  c.command=async()=>{c.room.rev++;c.emit('update')}
+  const pilot=pilotFor(t,c,{...mockModel,chatRate:100},()=>0,
+    async()=>({choice:1,text:'',usage:{input:11,output:2,total:13}}))
+  c.emit('table',[{actor:2,kind:'rent',priority:5,text:'付租'}])
+  await pilot.tick()
+  assert.equal(pilot.usage.cancelled,0)
+  assert.deepEqual(Object.keys(pilot.usage.byPurpose),['操作决策'])
+  assert.equal(pilot.usage.byPurpose.操作决策.total,13)
+  assert.equal(pilot.session.total,13)
 })

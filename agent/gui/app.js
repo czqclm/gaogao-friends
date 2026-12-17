@@ -67,16 +67,23 @@ document.addEventListener('keydown',e=>{
     if(!buttons[i].disabled) { buttons[i].focus(); break }
   }
 })
-const rates = ['chatRate','stickerRate']
+const rates = ['chatRate','stickerRate','adviceRate']
 const liveFields = [...rates,'idleSeconds','scanSeconds','preferredPiece']
 const pending = new Map()
 let tuning = Promise.resolve()
 const rateText = value => Number(value) ? value+'%' : '关闭'
 function showRate(id) {
   const field = $(id)
+  const paused = id==='adviceRate' && Number(field.value)>0 && $('idleSeconds').value==='0'
+  if (id==='adviceRate') $('advicePaused').hidden = !paused
   $(id.replace('Rate','Value')).textContent = rateText(field.value)
-  field.setAttribute('aria-valuetext',rateText(field.value))
+  field.setAttribute('aria-valuetext',rateText(field.value)+(paused?'，空闲观察已关闭':''))
   field.style.setProperty('--fill',field.value+'%')
+}
+$('editIdle').onclick = ()=>{
+  $('timing').open=true
+  $('idleSeconds').focus()
+  $('idleSeconds').select()
 }
 function renderTabs() {
   $('controls').hidden = false
@@ -125,6 +132,7 @@ function tune(id) {
     field.value=state.config[id]
     return
   }
+  if (id==='idleSeconds') showRate('adviceRate')
   const item={}
   pending.set(id,item)
   tuning=tuning.then(async()=>{
@@ -135,6 +143,7 @@ function tune(id) {
     if (pending.get(id)===item && tab===target) {
       field.value=state.config[id]
       if (rates.includes(id)) showRate(id)
+      if (id==='idleSeconds') showRate('adviceRate')
       notice(e.message)
     }
   }).finally(()=>{ if (pending.get(id)===item) pending.delete(id) })
@@ -460,8 +469,12 @@ function renderUsage() {
   update('serviceUsage',icon('record')+'<strong>本标签用量</strong><span>'+amount(s.total)+' tokens · '+amount(s.calls)+' 次请求</span>'+
     '<small>自应用启动起，含模型测试。'+esc(usageNote(s))+'</small>')
   const box = (label,value) => '<div><small>'+label+'</small><strong>'+amount(value)+'</strong></div>'
-  update('stats','<div class="metrics">'+box('本局 tokens',u.total)+box('输入',u.input)+box('输出',u.output)+box('请求次数',u.calls)+'</div>'+
-    '<small>输入含缓存 '+amount(u.cached)+' · 输出含思考 '+amount(u.reasoning)+(usageNote(u)?' · '+usageNote(u):'')+'</small>')
+  const groups=Object.entries(u.byPurpose || {})
+  $('costs').hidden=!groups.length
+  update('costRows',groups.map(([name,g])=>'<tr><th scope="row">'+esc(name)+'</th>'+
+    [g.calls,g.cancelled,g.unknown,g.total].map(n=>'<td>'+amount(n)+'</td>').join('')+'</tr>').join(''))
+  update('usageTotal','<div class="metrics">'+box('本局 tokens',u.total)+box('输入',u.input)+box('输出',u.output)+box('请求次数',u.calls)+'</div>'+
+    '<small>输入含缓存 '+amount(u.cached)+(u.cancelled?' · 已取消 '+amount(u.cancelled)+' 次':'')+' · 输出含思考 '+amount(u.reasoning)+(usageNote(u)?' · '+usageNote(u):'')+'</small>')
 }
 function renderMessage(x) {
   const status = x.modelSeen ? '模型已读' : !state.config.readChat ? '读取关闭' : ''
@@ -493,6 +506,7 @@ function renderDecisions() {
     '<div class="result"><b class="'+(entry.pricing?.价格风险?'trade-risk':'')+'">'+esc(action || sent || (status==='决策中'?'正在决策…':trigger))+
     '</b><span>'+esc(status)+'</span></div>'+(reason?'<p>'+esc(reason)+'</p>':'')+
     (action && sent?'<p>同步互动　'+esc(sent)+'</p>':'')+
+    (entry.cancelReason?'<p>'+esc(entry.cancelReason)+'</p>':'')+
     (error || fallback?'<p class="warn">'+esc(error || fallback)+'</p>':'')+
     '<small>'+esc(usageSummary)+(entry.elapsed != null?' · '+esc(entry.elapsed)+' ms':'')+'</small>')
   shownRecord = entry
@@ -515,7 +529,7 @@ async function showContext() {
     const feed = events?.map(e=>'<li>'+esc(e.事件)+'</li>').join('')
     const messages = chats?.map(m=>'<li><b>'+esc(m.发言人)+'</b> · '+esc(m.类型)+'　'+esc(m.内容)+'</li>').join('')
     const choices = options.map(o=>'<li class="'+(o.choice===record.choice?'picked ':'')+(o.risk?'trade-risk':'')+'">'+esc(o.label)+'</li>').join('')
-    update('snapshot',(feed?'<h4>全桌事件</h4><ul>'+feed+'</ul>':'')+'<h4>当时可见的互动</h4><ul>'+(messages || (chats?'暂无互动':'已关闭读取'))+'</ul>'+
+    update('snapshot',(record.model?'<p>此处保留本机局面快照，发给模型的内容会按本次用途精简。</p>':'')+(feed?'<h4>全桌事件</h4><ul>'+feed+'</ul>':'')+'<h4>当时可见的互动</h4><ul>'+(messages || (chats?'暂无互动':'已关闭读取'))+'</ul>'+
       '<h4>可选操作</h4><ol>'+(choices || '本次仅判断是否互动')+'</ol><h4>局面快照</h4><pre>'+esc(JSON.stringify(board,null,2))+'</pre>')
   } catch(e) { if (ticket===tab && code===state.room?.code && shownRecord?.id === id) update('snapshot',esc(e.message)) }
 }
@@ -612,7 +626,8 @@ function renderRoom(r) {
   renderTrades(r,me)
   $('mode').textContent = (ai.active?'接管中 · ':ai.paused?'已暂停 · ':'手动 · ')+(ai.fallback?'本地接替':ai.model || '本地策略')
   $('activity').textContent = ai.active ? (ai.afterMs?'赛后交流 · 剩 '+Math.ceil(ai.afterMs/1000)+' 秒':ai.deciding?'正在决策':r.paused?'等待继续':lobby?'等待开局':'等待行动')+(ai.model?' · 已调用 '+ai.calls+' 次':'') :
-    (ai.paused?'由你操作':state.config.chatRate?'允许自动发言':'自动发言关闭')+' · '+(state.config.stickerRate?'允许表情':'表情关闭')
+    ai.paused ? '由你操作' : '聊天 '+rateText(state.config.chatRate)+' · 表情 '+rateText(state.config.stickerRate)+
+      ' · 主动建议 '+(state.config.adviceRate && !state.config.idleSeconds ? '暂停' : rateText(state.config.adviceRate))
   $('toggle').textContent = ai.active?(ai.afterMs?'结束交流':'暂停接管'):r.phase==='over'?'交流已结束':ai.paused?'恢复接管':'开始接管'
   $('toggle').parentElement.classList.toggle('active',ai.active)
   $('toggle').disabled = !ai.active && (!me || me.out || r.phase==='over' || me.piece < 0 || state.connection !== 'online')

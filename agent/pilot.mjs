@@ -3,9 +3,12 @@ import { allowsNoKey } from './gui/capabilities.js'
 import { decide, emptyUsage, metered } from './model.mjs'
 import { stickerLabels } from './roster.mjs'
 import { eventReply, seatNames } from './events.mjs'
-import { observeWait, finalMessage, resultInfo } from './observation.mjs'
+import { observeWait, adviceKey, quickHint, localHint, finalMessage, resultInfo } from './observation.mjs'
 
 const autoChoices = c => choices(c,{manual:false})
+const transitions=new Set(['order','moving','chance','result'])
+const sharedDecisions=new Set(['opening','ballot'])
+const settleMs=550
 const chatRate = config => config.chatRate ?? (config.chat===false ? 0 : 65)
 const stickerRate = config => config.stickerRate ?? (config.sticker===false ? 0 : 15)
 const draw = (rate,random) => rate>=100 || rate>0 && random()*100<rate
@@ -56,7 +59,7 @@ export class Pilot {
       if (this.active && this.config.readChat && !m.mine && !m.bot &&
           (chatRate(this.config)>0 || stickerRate(this.config)>0)) {
         this.inbox = m
-        this.job?.idle && this.job.abort()
+        if (this.job?.idle) this.cancelRequest('优先回应刚收到的玩家消息')
         this.resetIdle()
       }
     })
@@ -85,34 +88,36 @@ export class Pilot {
         this.stop('席位或会话已失效')
       } else if (g?.phase === 'over') {
         if (!this.postUntil) {
-          this.job?.abort()
+          this.cancelRequest('已进入结算')
           this.focus = this.inbox = null
           this.postUntil = Date.now()+30000
           this.log('本局结束 · 留在房间交流 30 秒')
         }
-        if (c.status !== 'online') this.job?.abort()
+        if (c.status !== 'online') this.cancelRequest('连接中断')
       } else if (c.status !== 'online' || c.room.paused) {
         this.focus = null
-        this.job?.abort()
+        this.cancelRequest(c.room.paused?'对局暂停':'连接中断')
       } else if (this.job && this.job.rev !== c.room.rev && (this.job.action || this.job.idle || autoChoices(c).length)) {
-        this.job?.abort()
+        this.cancelRequest('局面已更新，需要重新判断')
       }
     })
   }
   resetIdle() {
+    if (this.observedRev !== this.c.room?.rev || !this.revisionSince) this.revisionSince=Date.now()
     this.observedRev = this.c.room?.rev
     this.quietSince = Date.now()
     this.nextScan = this.quietSince + (this.config?.idleSeconds || 0)*1000
   }
   resetRoom() {
     this.code = this.c.room?.code
-    this.usage = emptyUsage()
+    this.usage = {...emptyUsage(),cancelled:0,byPurpose:{}}
     this.records = []
     this.inbox = null
     this.focus = null
     this.nextTalk = this.nextSticker = this.nextReply = 0
     this.nextAdvice = 0
-    this.consideredRev = null
+    this.consideredAdvice = null
+    this.revisionSince=Date.now()
     this.done = null
     this.greeted = false
     this.postUntil = 0
@@ -121,6 +126,29 @@ export class Pilot {
     this.resetIdle()
   }
   get calls() { return this.usage.calls }
+  cancelRequest(note) {
+    if (!this.job || this.job.signal.aborted) return
+    this.job.interruption=note
+    this.job.abort()
+  }
+  async request(job,record,execute) {
+    // Attribute a combined decision and reaction once, to the action.
+    // Keep the old counters if a disconnect changes rooms mid-request.
+    const room=this.usage
+    const purpose=job.action?'操作决策':job.idle?'操作建议':
+      record.trigger==='全桌事件'?'事件互动':record.phase==='over'?record.trigger:'聊天回复'
+    record.purpose=purpose
+    const group=room.byPurpose[purpose] ??= {...emptyUsage(),cancelled:0}
+    try {
+      return await metered([room,this.session,group],record,execute)
+    } finally {
+      if (job.signal.aborted) {
+        room.cancelled++
+        group.cancelled++
+        record.cancelReason=job.interruption || '局面已变化'
+      }
+    }
+  }
   start(config,key) {
     const c = this.c
     if (!c.me || c.me.piece < 0 || c.me.out || c.me.auto || c.status !== 'online' || c.room.game?.phase === 'over') {
@@ -152,7 +180,7 @@ export class Pilot {
     this.paused = paused
     this.inbox = null
     this.focus = null
-    this.job?.abort()
+    this.cancelRequest(reason)
     this.job = null
     this.key = ''
     this.log(reason)
@@ -174,6 +202,12 @@ export class Pilot {
     const config = this.config, rev = r.rev
     const options = this.done === rev ? [] : autoChoices(c)
     const due = Math.min(deadline(g),options[0]?.expires ?? Infinity)
+    // Debounce simultaneous opening selections, never urgent defenses.
+    // During animation/settlement retain the latest question and best
+    // event for the next stable snapshot. No action is delayed here.
+    if (options.length && sharedDecisions.has(g?.phase) && due-c.now()>3000 &&
+        now-this.revisionSince<settleMs) return
+    if (!options.length && (transitions.has(g?.phase) || sharedDecisions.has(g?.phase))) return
     if (!chatRate(config) && !stickerRate(config)) this.inbox = this.focus = null
     const mayTalk = chatRate(config)>0 && now >= this.nextTalk
     const maySticker = stickerRate(config)>0 && c.canSticker && now >= this.nextSticker
@@ -184,20 +218,17 @@ export class Pilot {
     let focus = !respond && (mayTalk || maySticker) && now >= this.nextReply && this.focus &&
       (now >= this.focus.ready || options.length) ? this.focus : null
     let idle
-    if (!options.length && !respond && !greet && g && config.idleSeconds && now >= this.nextScan) {
+    if (!options.length && !respond && !greet && g && config.idleSeconds && config.adviceRate &&
+        now >= this.nextScan && now >= this.nextAdvice && !this.inbox) {
       this.nextScan = now+config.idleSeconds*1000
-      if (mayTalk && config.adviceRate && !this.inbox && this.consideredRev !== rev) {
-        if (now < this.nextAdvice) this.nextScan = Math.min(this.nextScan,this.nextAdvice)
-        else {
-          const waiting = observeWait(c,this.quietSince)
-          if (waiting) {
-            // Sample once per stable position. Polling faster must not turn
-            // a 10% preference into near-certain repeated model calls.
-            this.consideredRev = rev
-            if (draw(config.adviceRate,this.random)) {
-              idle = waiting
-              focus = null
-            }
+      const waiting=observeWait(c,this.quietSince)
+      if (waiting) {
+        const key=adviceKey(g,waiting)
+        if (this.consideredAdvice!==key) {
+          this.consideredAdvice=key
+          if (draw(config.adviceRate,this.random)) {
+            idle=waiting
+            focus=null
           }
         }
       }
@@ -208,7 +239,9 @@ export class Pilot {
       this.greeted = true
       this.greet = false
     }
-    const chat = mayTalk && shouldTalk(config,this.random)
+    // Advice is a separate opt-in channel. Sampling chatRate again here
+    // would silently multiply the two probabilities and mute hints at 0.
+    const chat = !!idle || (mayTalk && shouldTalk(config,this.random))
     const sticker = !idle && maySticker && draw(stickerRate(config),this.random)
     if (!options.length && !chat && !sticker) {
       if (respond) this.inbox = null
@@ -228,11 +261,15 @@ export class Pilot {
     job.action = !!options.length
     const current = () => this.active && this.job === job && c.room?.code === r.code && !c.room.paused && c.status === 'online'
     const valid = () => current() && !this.postUntil && !job.signal.aborted &&
-      (!job.action && !idle || r === c.room) && (!idle || this.config.adviceRate>0 && deadline(g)>c.now()+300)
+      (!job.action && !idle || r === c.room) && (!idle || this.config.idleSeconds>0 && this.config.adviceRate>0 && deadline(g)>c.now()+300)
     try {
       const budget = idle ? Math.min(8500,deadline(g)-c.now()-500) : job.action ? Math.min(22000, due - c.now() - 1100) : 6500
+      // A forced action, ordinary landing, or simple sticker can be
+      // handled locally. Preserve high-impact events and real questions.
+      const directTip=idle && quickHint(idle)
+      const modelSocial = chat && (respond || greet || (focus?.priority>=4 && !options.length))
       const useModel = config.provider !== 'local' && now >= this.cooldown && budget > 600 && this.retry !== rev &&
-        (options.length > 1 || (chat || sticker) && (respond || greet || focus || idle || options[0]?.cmd?.action === 'roll'))
+        (options.length>1 || (idle ? !directTip && budget>=2000 : modelSocial))
       let response
       if (useModel) {
         record.model = record.source = config.models[config.provider]
@@ -240,9 +277,9 @@ export class Pilot {
         const timer = AbortSignal.timeout(Math.floor(budget))
         const inputs = config.readChat ? c.chats.slice(-12) : []
         try {
-          response = await metered([this.usage,this.session],record,()=>this.ask(config,this.key,state,options.length,
-            {chat,sticker,labels:stickerLabels(c.me.piece),task:idle?'idle':'play'},AbortSignal.any([timer,job.signal])))
-          for (const message of inputs) message.modelSeen = true
+          response = await this.request(job,record,()=>this.ask(config,this.key,state,options.length,
+            {chat,sticker,labels:stickerLabels(c.me.piece),task:idle?'idle':'play',replySeq:respond ? incoming.seq : undefined},AbortSignal.any([timer,job.signal])))
+          for (const message of inputs) if (response.seenSeq?.includes(message.seq)) message.modelSeen = true
           if (!valid()) return
           this.errors = 0
         } catch (e) {
@@ -262,6 +299,8 @@ export class Pilot {
             this.cooldown = Date.now() + (e.status === 429 ? 60000 : Math.min(60000,2000*2**this.errors))
           }
         }
+      } else if (directTip) {
+        record.source='本地提示'
       } else if (config.provider !== 'local') {
         record.fallback = budget <= 600 ? '即将超时' : now < this.cooldown ? '模型服务暂不可用' :
           this.retry === rev ? '上次操作未确认' : '无需模型判断'
@@ -303,13 +342,12 @@ export class Pilot {
       let text = response?.text, icon = response?.sticker
       if (text) text = seatNames(r,text)
       if (idle) {
-        if (!response) {
-          const deal = idle.购地
-          const tip = idle.可提醒 ? '快递快到了！可以试试磁铁卡把人吸过来转手，小心被反制。' :
-            idle.商店提示 ? '背包挺满啦，买之前记得算手牌税。' :
-            deal?.税额 && idle.剩余完整轮数===0 ? '收购要交'+deal.税额+'税，最后一轮先算算能不能回本。' : ''
-          if (tip) text = seatNames(r,'第'+idle.行动人席位+'席，'+tip)
-          record.reason = tip || '当前没有需要提醒的紧急情况。'
+        if (!text) {
+          const tip = directTip || localHint(idle)
+          if (tip) {
+            text = seatNames(r,'第'+idle.行动人席位+'席，'+tip)
+            record.reason = tip
+          } else if (!response) record.reason='暂无可核实的操作建议。'
         }
       } else if (focus) {
         if (this.focus === focus) this.focus = null
@@ -334,13 +372,13 @@ export class Pilot {
       if (respond && this.inbox === incoming) this.inbox = null
       if (respond || focus) this.nextReply = Date.now()+3500
       // A live slider change may revoke permission during model latency.
-      const speak = chat && text && chatRate(this.config)>0
+      const speak = chat && text && (idle ? valid() : chatRate(this.config)>0)
       if (speak || sticker && stickerRate(this.config)>0 && icon && c.canSticker) {
         this.nextTalk = Date.now()+10000
         this.nextSticker = Date.now()+6500
         try {
           await c.chat(speak ? {text} : {sticker:icon})
-          if (idle && valid()) {
+          if (idle) {
             this.nextAdvice = Date.now()+7000
             this.focus = null
           }
@@ -372,7 +410,7 @@ export class Pilot {
     this.records = [record,...this.records.slice(0,29)]
     const job = this.job = new AbortController()
     try {
-      const response = await metered([this.usage,this.session],record,()=>this.ask(config,this.key,JSON.stringify(input),0,
+      const response = await this.request(job,record,()=>this.ask(config,this.key,JSON.stringify(input),0,
         {chat:false,sticker:false,task:'review'},AbortSignal.any([job.signal,AbortSignal.timeout(budget)])))
       if (job.signal.aborted || !this.active || c.room?.code!==r.code || Date.now()>=this.postUntil) {
         record.status='已取消'
@@ -395,7 +433,7 @@ export class Pilot {
     const c = this.c, r = c.room, config = this.config
     this.summarized = true
     if (!shouldTalk(config,this.random)) return
-    const state = situation(c,[],config.readChat)
+    const state = situation(c,[],false)
     const record = {id:++this.serial,code:r.code,at:Date.now(),rev:r.rev,round:r.game.round,phase:'over',
       trigger:'赛后感言',source:'本地策略',context:JSON.parse(state),status:'决策中'}
     this.records = [record,...this.records.slice(0,29)]
@@ -407,7 +445,7 @@ export class Pilot {
         record.model = config.models[config.provider]
         record.effort = config.efforts[config.provider]
         try {
-          const response = await metered([this.usage,this.session],record,()=>this.ask(config,this.key,state,0,
+          const response = await this.request(job,record,()=>this.ask(config,this.key,state,0,
             {chat:true,sticker:false,task:'finish'},AbortSignal.any([job.signal,AbortSignal.timeout(11000)])))
           if (response.text) {
             record.source = record.model

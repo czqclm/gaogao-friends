@@ -106,6 +106,7 @@ export class Journal {
     if (!this.file || !this.code || record.code!==this.code) return
     const {at,rev,phase,trigger,source,status,elapsed,choice,usage} = record
     this.write({at,rev,phase,trigger,source,status,elapsed,choice,usage,pricing:record.pricing,
+      purpose:record.purpose,cancelReason:record.cancelReason,
       action:record.command && {action:record.command.action,item:record.command.item,value:record.command.value},
       spoke:!!record.sent})
   }

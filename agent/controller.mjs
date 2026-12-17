@@ -118,7 +118,7 @@ export class Controller {
         this.pilot.config = this.settings.config
         const {idleSeconds,adviceRate} = this.pilot.config
         if (previous.idleSeconds!==idleSeconds) this.pilot.resetIdle()
-        if ((!idleSeconds || !adviceRate) && this.pilot.job?.idle) this.pilot.job.abort()
+        if ((!idleSeconds || !adviceRate) && this.pilot.job?.idle) this.pilot.cancelRequest('主动建议或空闲观察已关闭')
       }
       if (this.resident.enabled && !this.c?.room) this.resident.next = Date.now()+this.settings.config.scanSeconds*1000
       return this.settings.config

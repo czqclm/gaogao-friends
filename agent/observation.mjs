@@ -18,10 +18,12 @@ export function parcels(r) {
 
 export function observeWait(c, since) {
   const r = c.room, g = r?.game
-  if (!g || r.paused || negotiating(c) || !phases[g.phase] || ['order','moving','result','chance','over'].includes(g.phase)) return
+  if (!g || r.paused || g.tradePrepareUntil || negotiating(c) || !phases[g.phase] || ['order','moving','result','chance','over'].includes(g.phase)) return
   const p = r.players[g.turn]
   const group = ['ballot','opening','auction'].includes(g.phase)
-  if (!group && (!p || p.out || p.bot || p.auto || !p.online || p.id === c.user.id)) return
+  // Only coach another live seat with an identifiable decision. Group
+  // actions have no single addressee and may still be changing rapidly.
+  if (group || !p || p.out || p.bot || p.auto || !p.online || p.id===c.user.id || c.managed?.(p.id)) return
   const remaining = Math.min(g.deadline || Infinity, g.endsAt || Infinity)-c.now()
   if (!Number.isFinite(remaining) || remaining < 1000) return
   const board = liveBoard(c)
@@ -29,14 +31,15 @@ export function observeWait(c, since) {
     当前进程:phases[g.phase], 停留秒数:Math.floor((Date.now()-since)/1000),
     剩余秒数:Math.ceil(remaining/1000)
   }
-  if (group) return report
   // Use the acting player's public menu only as evidence. Never pass their
   // commands, identifiers, or trade offers into our own action list.
   const s = {board,room:r,me:p,now:()=>c.now(),release:c.release,status:c.status,legacyBoard:c.legacyBoard}
   const menu = choices(s,{trades:false}).filter(o=>o.cmd)
+  if (menu.length<2) return
   const tile = board.tiles[p.pos]
   report.行动人席位 = g.turn+1
   report.所在格 = tile.name
+  if (g.turnUpkeep>0) report.本轮生活费=g.turnUpkeep
   report.本轮后续行动人数 = r.players.slice(g.turn+1).filter(o=>!o.out).length
   if (r.config.mode==='rounds') report.剩余完整轮数 = Math.max(0,r.config.rounds-g.round)
   const closing = g.closing?.[p.id]
@@ -57,6 +60,7 @@ export function observeWait(c, since) {
         常规租金参考:rentInfo(tile,plot,p,g).rent}
     }
   }
+  if (['challenge','prize','chanceChoice','defense','jailed'].includes(g.phase)) report.当前选项=menu.map(o=>o.label)
   if (g.phase==='path') report.路线与预计落点 = menu.map(o=>o.label)
   if (g.phase==='upgrade') report.经营选项 = menu.map(o=>o.label)
   if (g.phase === 'shop') {
@@ -78,7 +82,7 @@ export function observeWait(c, since) {
       if (freeze.length) report.冻结时机 = freeze
     }
     report.本回合还可用牌上限 = Math.max(0,3-(g.itemsUsed||0))
-    if (p.pick || g.rollOffer) report.当前选项 = menu.map(o=>o.label)
+    if (p.pick || g.rollOffer || !report.可用道具与目标.length) report.当前选项 = menu.map(o=>o.label)
     if (p.pick) report.当前进程 = '领取道具奖励'
     if (g.rollOffer) report.当前进程 = '决定是否重掷'
     const urgent = parcels(r).filter(x=>x.持有人席位===g.turn+1 && !x.本次行动已转手 &&
@@ -92,6 +96,44 @@ export function observeWait(c, since) {
     }
   }
   return report
+}
+
+// A heartbeat or another seat reconnecting can create a new revision while
+// the actual choices have not changed. Do not re-roll a probability then.
+export function adviceKey(g,observation) {
+  const {停留秒数,剩余秒数,...decision}=observation
+  return JSON.stringify([g.round,g.phase,decision])
+}
+
+// Only use verifiable facts from the current actor's public choices.
+// Urgent, unambiguous hints need no network round-trip.
+export function quickHint(o) {
+  const deal=o.购地
+  if (o.磁铁可选目标席位?.length && o.可提醒) return '快递快到了！可以试试磁铁卡把人吸过来转手，小心被反制。'
+  if (o.律师拦截) return '对方律师能拦截收购，先考虑跳过，别白花钱。'
+  if (deal?.税额 && o.剩余完整轮数===0) return '收购要交'+deal.税额+'税，最后一轮先算算能不能回本。'
+  if (o.商店提示) return '再买牌可能多交'+o.购物后新增手牌税+'手牌税，先看看这张能不能及时用掉。'
+  return ''
+}
+
+export function localHint(o) {
+  const immediate=quickHint(o)
+  if (immediate) return immediate
+  const deal=o.购地
+  if (deal) {
+    const cash='买后还剩'+deal.买后现金+'现金'
+    if (o.本轮生活费 && deal.买后现金<=o.本轮生活费) return cash+'，这轮还要交'+o.本轮生活费+'生活费，先留够现金。'
+    if (deal.买后同城地数===3) return '这块能凑齐同城三地，'+cash+'，可以考虑拿下。'
+    if (deal.能配对) return '这块能配对，'+cash+'，先看够不够下次付租。'
+    return cash+'，先比一下后面的租金再决定。'
+  }
+  if (o.冻结时机?.length===1) return o.冻结时机[0]
+  const affordable=o.买得起的道具
+  if (affordable?.length) {
+    const guard=affordable.find(([name])=>/免租|反弹|抵挡/.test(name))
+    if (guard) return '想防一手，可以考虑'+guard[0]+'，价格是'+guard[1]+'。'
+  }
+  return ''
 }
 
 export function resultInfo(c) {

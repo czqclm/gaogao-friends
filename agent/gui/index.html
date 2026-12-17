@@ -21,6 +21,7 @@
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 0 1 10 0v3m-5 5v2"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20.5 11a8.5 8.5 0 0 1-8.5 8.5 9.8 9.8 0 0 1-4.1-.9L3 20l1.5-4.9A8.5 8.5 0 1 1 20.5 11Z"/><path d="M8 10h8m-8 3h5"/></symbol>
   <symbol id="i-smile" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M8.5 10v.5m7-.5v.5M8 14a4.8 4.8 0 0 0 8 0"/></symbol>
+  <symbol id="i-advice" viewBox="0 0 24 24"><path d="M9 17v-1.2c0-2.2-3.5-3.2-3.5-7.1a6.5 6.5 0 1 1 13 0c0 3.9-3.5 4.9-3.5 7.1V17ZM10 21h4m-2-4v-6m-2-2 2 2 2-2"/></symbol>
   <symbol id="i-tune" viewBox="0 0 24 24"><path d="M3 7h5m5 0h8M3 17h9m5 0h4"/><circle cx="10.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></symbol>
   <symbol id="i-wand" viewBox="0 0 24 24"><path d="m3 18 12-12 3 3L6 21ZM12 9l3 3M5 3v5m-2.5-2.5h5M18 15v5m-2.5-2.5h5M19 2v3m-1.5-1.5h3"/></symbol>
   <symbol id="i-die" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="5"/><path stroke-width="3" d="M8 8h.1M12 12h.1M16 16h.1"/></symbol>
@@ -115,7 +116,13 @@
           <div id="owner" class="row wrap"></div>
           <div id="manual"></div>
         </div>
-        <section id="stats" class="panel" aria-label="本局统计"></section>
+        <section id="stats" class="panel" aria-label="本局统计">
+          <div id="usageTotal"></div>
+          <details id="costs" hidden><summary>按用途查看请求和用量</summary>
+            <table><thead><tr><th>用途</th><th>调用</th><th>取消</th><th>用量未知</th><th>Token</th></tr></thead><tbody id="costRows"></tbody></table>
+            <small>操作和互动合并时计入操作。取消的请求可能没有返回用量，实际消耗以服务商账单为准。</small>
+          </details>
+        </section>
         <section class="panel analysis">
           <div class="row"><h3>决策记录</h3><span class="spacer"></span><select id="records" aria-label="回看决策"></select></div>
           <div id="summary"></div>
@@ -150,7 +157,15 @@
           <span class="row"><svg><use href="#i-smile"/></svg>自动发棋子表情<span class="spacer"></span><output id="stickerValue" for="stickerRate"></output></span>
           <input type="range" min="0" max="100" id="stickerRate" aria-describedby="rateHelp">
         </label>
-        <small id="rateHelp">按互动机会计算，滑到 0% 即关闭。</small>
+        <label for="adviceRate" class="range">
+          <span class="row"><svg><use href="#i-advice"/></svg>主动给玩家操作建议<span class="spacer"></span><output id="adviceValue" for="adviceRate"></output></span>
+          <input type="range" min="0" max="100" id="adviceRate" aria-describedby="rateHelp">
+        </label>
+        <small id="rateHelp">三项独立调节。0% 关闭，100% 在每次合适的机会尝试，仍受冷却时间限制。</small>
+        <div id="advicePaused" class="row" role="status" hidden>
+          <small>空闲观察已关闭，暂不发送建议。</small>
+          <button type="button" class="link" id="editIdle" aria-controls="timing">设置间隔</button>
+        </div>
         <div class="row tune-row">
           <div class="piece-setting grow"><label for="preferredPiece" id="pieceLabel">首选棋子</label>
             <div><button id="openPieces" aria-haspopup="dialog" aria-label="打开首选棋子盒" title="看图选角"></button>
@@ -163,7 +178,7 @@
             <label class="grow">空闲观察 · 秒<input type="number" min="0" max="300" id="idleSeconds" title="零关闭空闲观察"></label>
             <label class="grow">扫描大厅 · 秒<input type="number" min="3" max="3600" id="scanSeconds"></label>
           </div>
-          <small>空闲观察设为 0 可关闭。常驻时按扫描间隔寻找房间。</small>
+          <small>空闲观察设为 0 时暂停主动建议。常驻时按扫描间隔寻找房间。</small>
         </details>
         <p class="hint" id="residentHint"></p>
       </section>
