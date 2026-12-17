@@ -50,12 +50,14 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0073',iteration:73,version:'V20261218_08_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0076',iteration:76,version:'V20261218_11_PUBLISH'})
   assert.equal(handbook().size,140)
   assert.equal(catalog.book.length,handbook().size)
-  assert.equal(catalog.rules.length,67)
-  assert.equal(catalog.tips.length,60)
-  assert.equal(catalog.updates.length,70)
+  assert.equal(catalog.rules.length,69)
+  assert.equal(catalog.tips.length,61)
+  assert.equal(catalog.updates.length,73)
+  assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
+  assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
   assert.ok(catalog.updates.every(e=>e.title && e.changes?.length))
   assert.doesNotMatch(JSON.stringify(catalog),/=>|(?:import|export)\s+|<script|\bfunction\s|https?:\/\/|\.m?js\b/i)
   assert.ok(handbook().get('item:deed').details.some(d=>d.text.includes('最初发起人')))
@@ -187,6 +189,7 @@ function negotiation() {
 
 test('public quotes and counters are seat-labelled, expire together and keep the incoming token local',async()=>{
   const {c,p,q,g,deal}=negotiation()
+  c.release={iteration:75}
   const before=JSON.stringify(c.room)
   const menu=choices(c), view=receivedTrade(c)
   assert.equal(view.上次.我收,'52 金币')
@@ -223,6 +226,102 @@ test('public quotes and counters are seat-labelled, expire together and keep the
   q.tradesUsed=0
   p.items=[]
   assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+})
+
+test('card references follow the initiator, not the most recent speaker',()=>{
+  const {c,p,q,g}=table()
+  p.items=['double']
+  q.items=['counter']
+  const starters=()=>choices(c).filter(o=>o.cmd.item==='offer' && o.cmd.playerId===q.id)
+  const buy=starters().find(o=>o.cmd.extra.ask.item==='counter')
+  const sell=starters().find(o=>o.cmd.extra.give.item==='double')
+  assert.equal(buy.cmd.extra.give.cash,260)
+  assert.equal(sell.cmd.extra.ask.cash,126)
+  assert.equal(buy.risk,false)
+  assert.equal(sell.risk,false)
+  assert(!choices(c).some(o=>o.cmd.item==='prepare'))
+  assert.equal(localChoice(choices(c)).cmd.action,'roll')
+  p.tradeSent=g.round
+  const give={item:'counter'}, ask={item:'double',cash:135}
+  const bill=[{market:0,fee:0,value:260},{market:0,fee:0,value:261}]
+  const x={id:'wire-token',initiator:p.id,from:q.id,to:p.id,give,ask,bill,expires:17000,
+    history:[{from:p.id,to:q.id,give:ask,ask:give,bill:[bill[1],bill[0]]}]}
+  g.trades=[x]
+  const menu=choices(c)
+  assert(menu.some(o=>o.cmd.item==='accept'))
+  assert(menu.some(o=>o.cmd.extra?.give.cash===134 && o.cmd.extra.ask.cash===0))
+  assert.equal(publicTrades(c)[0].最新.建议补差,134)
+  assert.equal(publicTrades(c)[0].上次.建议补差,134)
+  c.user={id:q.id}
+  assert.equal(publicTrades(c)[0].最新.建议补差,134)
+  c.user={id:p.id}
+  x.bill[0].value=100
+  assert(!choices(c).some(o=>o.cmd.item==='accept'),'old card valuation must be requoted')
+})
+
+test('warnings start beyond 20%, while both 50% limits are inclusive',()=>{
+  const {c,q,deal}=negotiation()
+  for (const [cash,legal,risk] of [[64,false],[65,true,true],[103,true,true],[104,true,false],
+      [130,true,false],[156,true,false],[157,true,true],[195,true,true],[196,false]]) {
+    deal.give.cash=cash
+    const menu=choices(c), accept=menu.find(o=>o.cmd.item==='accept')
+    assert.equal(!!accept,legal,'bid '+cash)
+    if (!legal) continue
+    assert.equal(accept.risk,risk)
+    assert.equal(accept.label.includes('价格风险'),risk)
+    const context=JSON.parse(situation(c,menu,false))
+    assert.match(context.交易定价,/70%.*130%.*20%/)
+    assert.equal(context.收到报价.最新.建议补差,130)
+    assert.equal(context.公开报价[0].最新.实际补差,cash)
+    assert.equal(!!context.收到报价.最新.价格风险,risk)
+    assert.equal(!!context.选项[menu.indexOf(accept)].risk,risk)
+    assert.doesNotMatch(JSON.stringify(context),/wire-|token|nonce/)
+    assert.equal(localChoice(menu).cmd.item,'cancel')
+    assert(menu.filter(o=>o.cmd.item==='offer').every(o=>o.cmd.nonce===deal.id &&
+      o.cmd.extra.ask.cash>=65 && o.cmd.extra.ask.cash<=195 && o.cmd.extra.ask.cash!==cash))
+  }
+  deal.give.cash=130
+  const counters=choices(c).filter(o=>o.cmd.item==='offer')
+  assert.deepEqual(counters.map(o=>o.cmd.extra.ask.cash).sort((a,b)=>a-b),[65,104,120,140,156,195])
+  assert.deepEqual(counters.filter(o=>o.risk).map(o=>o.cmd.extra.ask.cash).sort((a,b)=>a-b),[65,195])
+  q.cash=100
+  assert(!choices(c).some(o=>o.cmd.item==='accept'))
+  assert(choices(c).some(o=>o.cmd.extra?.ask.cash===100 && o.risk))
+  q.cash=64
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+})
+
+test('odd recommendations, equal assets, large differences and older hosts',()=>{
+  const {c,p,q,g}=table()
+  q.items=['gift']
+  const first=()=>choices(c).find(o=>o.cmd.item==='offer' && o.cmd.playerId===q.id)
+  assert.equal(first().cmd.extra.give.cash,195)
+  p.cash=97
+  assert.equal(first(),undefined)
+  p.cash=98
+  assert.equal(first().cmd.extra.give.cash,98)
+  assert(first().risk)
+  p.cash=2000
+  for (const iteration of [73,74,75]) {
+    c.release={iteration}
+    assert.equal(first().cmd.extra.give.cash,75)
+    assert(!first().risk)
+  }
+  c.release=catalog.release
+  q.items=[]
+  p.items=['deed']
+  g.plots[1]={owner:p.id}
+  g.plots[11]={owner:q.id}
+  g.quotes[1].price=g.quotes[11].price=240
+  g.trades=[{id:'wire-id',initiator:p.id,from:q.id,to:p.id,expires:5000,deed:true,
+    give:{plot:11},ask:{plot:1},bill:[{market:240,fee:0,sale:1},{market:240,fee:0,sale:1}]}]
+  assert(choices(c).some(o=>o.cmd.item==='accept'))
+  assert(!choices(c).some(o=>o.cmd.item==='offer'))
+  g.trades[0].ask.cash=1
+  assert(!choices(c).some(o=>o.cmd.item==='accept'))
+  g.trades[0].ask.cash=600
+  g.trades[0].bill[0].market=g.quotes[11].price=640
+  assert(choices(c).some(o=>o.cmd.item==='accept' && o.risk))
 })
 
 test('deed negotiation retains the original initiator and only accepts a fresh property bill',()=>{
@@ -293,6 +392,34 @@ function pilotFor(t,c,config={},random=()=>0.5,ask=async()=>assert.fail('unexpec
 }
 const mockModel={provider:'custom',endpoints:{custom:'http://127.0.0.1:1234/v1'},models:{custom:'offline-test'}}
 const hello=(c,q)=>c.receive({type:'chat',code:c.room.code,playerId:q.id,text:'你好'})
+
+test('a model can choose a flagged legal offer and review its numeric risk without disclosing tokens',async t=>{
+  const {c,g,p,q,deal}=negotiation()
+  deal.give.cash=195
+  const dir=mkdtempSync(join(tmpdir(),'friends-trade-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=c.journal=new Journal(dir,c,()=>{})
+  c.emit('update')
+  const pilot=pilotFor(t,c,mockModel,()=>0,async (_cfg,_key,state)=>{
+    const accept=JSON.parse(state).选项.find(o=>o.label.startsWith('接受交易'))
+    assert(accept.risk)
+    return {choice:accept.choice,reason:'补差明显偏高，作为收款方选择接受。'}
+  })
+  await pilot.tick()
+  assert.equal(c.sent[0].item,'accept')
+  assert.equal(c.sent[0].nonce,deal.id)
+  assert(!('pricing' in c.sent[0]))
+  assert.equal(pilot.records[0].pricing.实际补差,195)
+  c.room.rev++
+  g.trades=[]
+  g.phase='over'
+  g.ranking=[p.id,q.id]
+  g.winners=[p.id]
+  c.emit('update')
+  const review=JSON.stringify(journal.reviewInput())
+  assert.match(review,/接受报价，补差 195，建议 130，偏差超过 20%/)
+  assert.doesNotMatch(review+readFileSync(journal.file,'utf8'),/wire-|token|同学/)
+})
 
 test('slider defaults, independent boundaries, single sampling per message, and unfiltered manual chat',async t=>{
   assert.deepEqual([defaults.chatRate,defaults.stickerRate],[65,15])

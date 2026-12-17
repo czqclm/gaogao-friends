@@ -105,7 +105,7 @@ export class Journal {
   decision(record) {
     if (!this.file || !this.code || record.code!==this.code) return
     const {at,rev,phase,trigger,source,status,elapsed,choice,usage} = record
-    this.write({at,rev,phase,trigger,source,status,elapsed,choice,usage,
+    this.write({at,rev,phase,trigger,source,status,elapsed,choice,usage,pricing:record.pricing,
       action:record.command && {action:record.command.action,item:record.command.item,value:record.command.value},
       spoke:!!record.sent})
   }
@@ -175,6 +175,11 @@ export class Journal {
     for (const line of read(this.file,'').split('\n')) {
       let frame
       try { frame=JSON.parse(line) } catch { continue }
+      if (frame.action?.action==='trade' && frame.pricing && frame.status==='已执行' && rounds.length) {
+        const {建议补差,实际补差,价格风险}=frame.pricing
+        const action=frame.action.item==='accept'?'接受报价':'发出报价'
+        rounds.at(-1).主要事件.push(action+'，补差 '+实际补差+'，建议 '+建议补差+(价格风险?'，偏差超过 20%':''))
+      }
       const {round,players,me,logs}=frame
       const worth=players?.[me-1]?.[3]
       if (!round || !Number.isFinite(worth)) continue

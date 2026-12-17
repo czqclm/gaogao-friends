@@ -273,6 +273,8 @@ input[type=range]::-webkit-slider-thumb{appearance:none;border-radius:50%;width:
 #snapshot ul,#snapshot ol{padding-left:1.6em;margin:0}
 #snapshot li{margin-bottom:4px}
 .picked{font-weight:700}
+.trade-risk{font-weight:700;color:var(--danger)}
+#manual button.trade-risk{border-color:var(--danger);background:var(--wash);color:var(--danger)}
 #chats small{color:var(--live);font-size:11px}
 #summary .focus{background:var(--lilac);color:var(--violet);padding:7px 10px;margin-top:7px;border-radius:8px}
 .journal{padding:17px 20px;margin-top:16px}

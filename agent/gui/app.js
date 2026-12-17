@@ -490,7 +490,7 @@ function renderDecisions() {
   const usageSummary = usage ? amount(usage.total)+' tokens（输入 '+amount(usage.input)+' / 输出 '+amount(usage.output)+'）' :
     model ? entry.elapsed == null?'请求中':'用量未返回' : '未调用模型'
   update('summary','<small>'+esc(label.join(' · '))+'</small>'+(entry.event?'<p class="focus">'+esc(entry.event)+'</p>':'')+
-    '<div class="result"><b>'+esc(action || sent || (status==='决策中'?'正在决策…':trigger))+
+    '<div class="result"><b class="'+(entry.pricing?.价格风险?'trade-risk':'')+'">'+esc(action || sent || (status==='决策中'?'正在决策…':trigger))+
     '</b><span>'+esc(status)+'</span></div>'+(reason?'<p>'+esc(reason)+'</p>':'')+
     (action && sent?'<p>同步互动　'+esc(sent)+'</p>':'')+
     (error || fallback?'<p class="warn">'+esc(error || fallback)+'</p>':'')+
@@ -514,7 +514,7 @@ async function showContext() {
     }
     const feed = events?.map(e=>'<li>'+esc(e.事件)+'</li>').join('')
     const messages = chats?.map(m=>'<li><b>'+esc(m.发言人)+'</b> · '+esc(m.类型)+'　'+esc(m.内容)+'</li>').join('')
-    const choices = options.map(o=>'<li class="'+(o.choice===record.choice?'picked':'')+'">'+esc(o.label)+'</li>').join('')
+    const choices = options.map(o=>'<li class="'+(o.choice===record.choice?'picked ':'')+(o.risk?'trade-risk':'')+'">'+esc(o.label)+'</li>').join('')
     update('snapshot',(feed?'<h4>全桌事件</h4><ul>'+feed+'</ul>':'')+'<h4>当时可见的互动</h4><ul>'+(messages || (chats?'暂无互动':'已关闭读取'))+'</ul>'+
       '<h4>可选操作</h4><ol>'+(choices || '本次仅判断是否互动')+'</ol><h4>局面快照</h4><pre>'+esc(JSON.stringify(board,null,2))+'</pre>')
   } catch(e) { if (ticket===tab && code===state.room?.code && shownRecord?.id === id) update('snapshot',esc(e.message)) }
@@ -553,6 +553,11 @@ form('ruleForm',async()=>{
   try {await operation('rules',args);ruleDialog.close()}
   catch(e){$('ruleError').textContent=e.message}
 })
+function priceNote(bid) {
+  if (bid.建议补差==null) return ''
+  const warning=bid.价格风险 ? ' · <strong class="trade-risk">'+esc(bid.价格风险)+'</strong>' : ''
+  return ' · 补差 '+esc(bid.实际补差)+' / 建议 '+esc(bid.建议补差)+warning
+}
 function renderTrades(r,me) {
   const trades = r.trades || []
   $('tradePanel').hidden = !trades.length
@@ -564,8 +569,8 @@ function renderTrades(r,me) {
     const b=t.最新
     const status=b.报价席位===me?.seat ? '等待对方回复' : b.收件席位===me?.seat ? '待我回复' : '议价中'
     const history=t.历史?.length ? '<details><summary>之前的报价</summary><ol>'+
-      t.历史.map(bid=>'<li>'+esc(terms(bid))+'</li>').join('')+'</ol></details>' : ''
-    return '<div><b>'+status+'</b><span>'+esc(terms(b))+'</span><small>'+
+      t.历史.map(bid=>'<li>'+esc(terms(bid))+priceNote(bid)+'</li>').join('')+'</ol></details>' : ''
+    return '<div><b>'+status+'</b><span>'+esc(terms(b))+priceNote(b)+'</span><small>'+
       (t.换地契约?'免税契约 · ':'')+'第 '+esc(t.报价次数)+' 次报价 · 还剩 <span></span> 秒</small>'+history+'</div>'
   }).join(''))
   // A ticking deadline should not collapse an open price history.
@@ -600,7 +605,7 @@ function renderRoom(r) {
       const t=r.trade
       const bid=b=>'第 '+b.报价席位+' 席报价 · 我收 '+b.我收+' / 我付 '+b.我付+' · 税 '+(b.我方税 ?? 0)
       stage+='<p><b>收到报价 · 还剩 '+esc(t.剩余秒数)+' 秒</b> · 第 '+esc(t.发起席位)+' 席发起'+(t.换地契约?' · 免税契约':'')+
-        '<br>'+esc(bid(t.最新))+(t.上次?'<br><small>上次 · '+esc(bid(t.上次))+'</small>':'')+'</p>'
+        '<br>'+esc(bid(t.最新))+priceNote(t.最新)+(t.上次?'<br><small>上次 · '+esc(bid(t.上次))+priceNote(t.上次)+'</small>':'')+'</p>'
     }
   }
   update('stage',stage)
@@ -613,7 +618,7 @@ function renderRoom(r) {
   $('toggle').disabled = !ai.active && (!me || me.out || r.phase==='over' || me.piece < 0 || state.connection !== 'online')
   update('owner', !r.host || r.phase==='over' ? '' : lobby ? (r.players.length<3?btn('fill','补人机至 3 席'):'')+btn('start','房主开局') :
     r.paused?btn('continue','继续游戏'):btn('pause','暂停全桌'))
-  update('manual', ai.active || !r.options.length ? '' : '<div class="row wrap">'+r.options.map(o=>btn('act',o.label,[r.code,r.rev,o.choice].join('/'))).join('')+'</div>')
+  update('manual', ai.active || !r.options.length ? '' : '<div class="row wrap">'+r.options.map(o=>btn('act',o.label,[r.code,r.rev,o.choice].join('/'),o.risk?'trade-risk':'')).join('')+'</div>')
   renderDecisions()
   update('chats',r.chats.map(renderMessage).join('')||'<small>还没有聊天消息</small>',true)
   update('events',state.events.map(e=>'<p><small>'+time(e.at)+'</small>　'+esc(e.text)+'</p>').join(''),true)

@@ -3,6 +3,7 @@ import { pieces } from './roster.mjs'
 import { talents, diceTypes, spirits, rulesFor, rentInfo } from './headless.mjs'
 import { parcels, resultInfo } from './observation.mjs'
 import { liveBoard, negotiating, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
+import { newPricing } from './trade.mjs'
 import { modeTitle } from './gui/rules.js'
 export { choices, deadline, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 
@@ -37,6 +38,9 @@ export function situation(c, menu, social, focus, observation) {
     }),
     落点:g && [board.cities[t.city].name,t.name,t.rents],
     议价期间保留主行动:negotiating(c) || undefined,
+    交易定价:menu.some(o=>o.cmd?.action==='trade') ? (newPricing(c)
+      ? '按最初发起人卖出道具标价的70%、买入130%，还价不变。地产按市价，低估值方补差，等值不补。可报建议补差的50%～150%，偏离超过20%有风险，另算税费。'
+      : '旧版按道具标价的一半估值，成交价差最多为较低估值的20%，且不超过100。') : undefined,
     公开报价:passive || !g?.trades?.length ? undefined : publicTrades(c,{history:false}),
     收到报价:passive ? undefined : receivedTrade(c),
     经营:g && !passive ? {本回合已用道具:g.itemsUsed,剩余普通收购:rules.buyoutsLeft(g,p),剩余自由交易:rules.tradesLeft(g,p),本轮已发起:p.tradeSent===g.round,本轮已成交:p.tradeDone===g.round,移动骰:p.die && diceTypes[p.die],

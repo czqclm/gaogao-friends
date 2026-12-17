@@ -273,6 +273,7 @@ export class Pilot {
       if (entry) {
         if (c.now() >= Math.min(due,entry.expires ?? Infinity)) return
         record.choice = options.indexOf(entry)+1
+        if (entry.pricing) record.pricing = entry.pricing
         if (entry.cmd) {
           const {action,item,value} = entry.cmd
           record.command = {action,item,value}
