@@ -1,0 +1,523 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
+import {Game} from '../agent/game.mjs'
+import {tableEvents} from '../agent/events.mjs'
+import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../agent/choices.mjs'
+import {buyoutsLeft, tradesLeft, rentInfo, tax, preview} from '../agent/headless.mjs'
+import {handbook, Journal, MEMORY_BYTES} from '../agent/journal.mjs'
+import {observeWait} from '../agent/observation.mjs'
+import {stickerLabels, pieces, freePiece} from '../agent/roster.mjs'
+import {localChoice, play, Pilot} from '../agent/pilot.mjs'
+import {Resident, candidates, hostRequest} from '../agent/resident.mjs'
+import {defaults} from '../agent/model.mjs'
+import catalog from '../game/catalog.json' with {type:'json'}
+
+// Synthetic table. No network connections, API credentials or saved accounts.
+function table(phase='roll',turn=0) {
+  const c=new Game('http://127.0.0.1/','')
+  const players=['甲同学','乙同学','丙同学'].map((name,i)=>({
+    id:'wire-id-'+i, name, piece:i, pos:i+1, online:true, cash:2000, items:[], turns:5
+  }))
+  const [p,q,u]=players
+  c.status='online'
+  c.user={id:p.id,uid:'offline-seat'}
+  c.release=catalog.release
+  c.time=1000
+  c.now=()=>c.time
+  const tiles=Array.from({length:56},(_,id)=>({id,city:0,name:'测试格'+id,kind:'item'}))
+  for (const row of catalog.book.filter(e=>e.kind==='land')) {
+    const {id,city,title,price,upgrade,rents}=row
+    tiles[id]={id,city,name:title,price,upgrade,rents,kind:'land'}
+  }
+  tiles[3].kind='fork'
+  tiles[40].kind='challenge'
+  tiles[41].kind='chance'
+  tiles[42].kind='bonus'
+  const items=catalog.book.filter(e=>e.kind==='item').map(({id,title,price,target,summary})=>({
+    id,name:title,price,target,desc:summary
+  }))
+  c.board={tiles,items,cities:[0,1,2,3].map(i=>({name:'城市'+i}))}
+  const quotes=Object.fromEntries(tiles.filter(t=>t.price).map(t=>[t.id,{price:t.price,proceeds:t.price}]))
+  const g={phase,turn,round:6,plots:{},quotes,deadline:30000,log:[],worth:Object.fromEntries(players.map(o=>[o.id,o.cash]))}
+  c.room={code:'ABC123',rev:5,hostId:q.id,players,config:{mode:'rounds',rounds:60,seconds:30},game:g}
+  c.sent=[]
+  c.command=async cmd=>{ c.sent.push(cmd) }
+  return {c,p,q,u,g}
+}
+
+test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
+  assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
+  assert.deepEqual(catalog.release,{edition:'#0073',iteration:73,version:'V20261218_08_PUBLISH'})
+  assert.equal(handbook().size,140)
+  assert.equal(catalog.book.length,handbook().size)
+  assert.equal(catalog.rules.length,67)
+  assert.equal(catalog.tips.length,60)
+  assert.equal(catalog.updates.length,70)
+  assert.ok(catalog.updates.every(e=>e.title && e.changes?.length))
+  assert.doesNotMatch(JSON.stringify(catalog),/=>|(?:import|export)\s+|<script|\bfunction\s|https?:\/\/|\.m?js\b/i)
+  assert.ok(handbook().get('item:deed').details.some(d=>d.text.includes('最初发起人')))
+  assert.equal(pieces.length,30)
+  assert.equal(stickerLabels(22).hello,'敬礼')
+  assert.equal(stickerLabels(0).hello,'问候')
+  assert.equal(freePiece(table().c,29),29)
+})
+
+test('opening uses only supplied choices, and expired, paused or unowned seats cannot act',()=>{
+  const {c,p,g}=table('opening')
+  p.diceOffers=['steady','fast','normal']
+  p.talents=['architect','banker','medic','comeback']
+  g.opening={[p.id]:{rolls:[]}}
+  assert.equal(choices(c).length,12)
+  assert.equal(localChoice(choices(c)).cmd.item,'steady')
+  g.opening[p.id].rolls=[3,3]
+  assert.deepEqual(choices(c),[])
+  g.phase='roll'
+  for (const field of ['auto','bot','out']) {
+    p[field]=true
+    assert.deepEqual(choices(c),[])
+    p[field]=false
+  }
+  c.room.paused=true
+  assert.deepEqual(choices(c),[])
+  c.room.paused=false
+  c.time=g.deadline
+  assert.deepEqual(choices(c),[])
+})
+
+test('inventory, defenses, roadblocks and branch previews use the actual snapshot',()=>{
+  const {c,p,q,g}=table()
+  p.items=['tax','gift','shuffle','block','remote','deed']
+  q.items=['reflect']
+  const menu=choices(c)
+  const taxCard=menu.filter(o=>o.cmd?.item==='tax')
+  assert.equal(taxCard.length,2)
+  assert.match(taxCard[0].label,/反弹/)
+  assert.equal(localChoice(menu).cmd.value,2)
+  assert.equal(menu.filter(o=>o.cmd.item==='remote').length,6)
+  assert.equal(menu.filter(o=>o.cmd.item==='shuffle').length,10)
+  assert(!menu.some(o=>o.cmd.item==='deed'))
+  g.itemsUsed=3
+  assert(!choices(c).some(o=>o.cmd.action==='use'))
+  g.phase='path'
+  g.steps=2
+  p.pos=3
+  assert.match(choices(c)[0].label,/#52/)
+  assert.match(choices(c)[1].label,/#42/)
+  g.blocks={41:{owner:q.id}}
+  assert.match(preview({board:c.board,g,p},3,0),/#41.*路障/)
+  g.phase='defense'
+  p.spirit='snow'
+  p.items=['reflect','counter']
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['snow','reflect','counter','pass'])
+})
+
+test('business pricing, rent caps and the separate charge schedules',()=>{
+  const {c,p,q,g}=table('buyout')
+  g.plots[p.pos]={owner:q.id,level:0}
+  p.buyoutsUsed=p.tradesUsed=2
+  for (const [round,purchases,trades] of [[19,0,0],[20,1,1],[30,2,2],[40,3,3],[50,3,4]]) {
+    g.round=round
+    assert.equal(buyoutsLeft(g,p),purchases)
+    assert.equal(tradesLeft(g,p),trades)
+    assert.equal(choices(c).some(o=>o.cmd.action==='buyout'),purchases>0)
+  }
+  p.buyoutRound=51
+  assert(!choices(c).some(o=>o.cmd.action==='buyout'))
+  g.phase='upgrade'
+  g.plots[1]={owner:p.id,level:1}
+  g.plots[2]={owner:p.id,level:1}
+  assert.equal(choices(c).filter(o=>o.cmd.action==='upgrade').length,5)
+  g.news='summit'
+  p.bonds=[1]
+  assert.equal(tax(g,p,11,999),125)
+  assert.equal(rentInfo({city:1,rents:[800]},{level:0,doubleRentUntil:15},p,g).rent,1400)
+  g.phase='auction'
+  g.auction={tileId:1,sellerId:q.id,price:100,bidderId:'rival'}
+  assert.equal(choices(c)[0].cmd.value,150)
+  g.phase='ballot'
+  g.ballot={kind:'greed'}
+  c.room.config.mode='last'
+  p.cash=90
+  assert.deepEqual(choices(c).map(o=>o.cmd.piece),[2])
+})
+
+test('new offers are bounded by tax, turn, quota and cards, and cannot replace a required action',()=>{
+  const {c,p,q,g}=table()
+  g.plots[1]={owner:p.id,level:0}
+  g.plots[2]={owner:q.id,level:0}
+  p.items=['deed']
+  q.items=['gift']
+  const menu=choices(c)
+  const offers=menu.filter(o=>o.cmd.item==='offer')
+  assert(offers.length>0 && offers.length<=6)
+  assert(offers.every(o=>!o.cmd.nonce))
+  assert.equal(localChoice(menu).cmd.action,'roll')
+  const swap=offers.find(o=>o.cmd.extra.deed)
+  assert.equal(swap.cmd.extra.give.plot,1)
+  assert.equal(swap.cmd.extra.ask.plot,2)
+  assert.equal(swap.cmd.extra.give.cash,g.quotes[2].price-g.quotes[1].price)
+  assert(!offers.some(o=>o.cmd.extra.give.item==='deed'))
+  p.tradeSent=g.round
+  assert(!choices(c).some(o=>o.cmd.item==='offer'))
+  p.tradeSent=0
+  g.turn=1
+  assert.deepEqual(choices(c),[])
+  g.turn=0
+  p.tradesUsed=2
+  assert(!choices(c).some(o=>o.cmd.item==='offer'))
+  p.tradesUsed=0
+  g.endsAt=c.now()+30000
+  assert(!choices(c).some(o=>o.cmd.item==='offer'))
+})
+
+function negotiation() {
+  const fixture=table('roll',1), {c,p,q,u,g}=fixture
+  p.items=['tax']
+  p.tradesUsed=2
+  p.tradeSent=g.round
+  const give={cash:50}, ask={item:'tax'}, bill=[{market:0,fee:0},{market:0,fee:0}]
+  const deal={from:q.id,to:p.id,initiator:q.id,id:'wire-token',expires:8000,bill,give,ask,
+    history:[{from:p.id,to:q.id,bill,give:ask,ask:{cash:52}}]}
+  g.trades=[deal,{...deal,id:'other-token',from:u.id,to:q.id,initiator:u.id}]
+  return {...fixture,deal}
+}
+
+test('public quotes and counters are seat-labelled, expire together and keep the incoming token local',async()=>{
+  const {c,p,q,g,deal}=negotiation()
+  const before=JSON.stringify(c.room)
+  const menu=choices(c), view=receivedTrade(c)
+  assert.equal(view.上次.我收,'52 金币')
+  assert.equal(view.最新.我收,'50 金币')
+  assert.equal(publicTrades(c).length,2)
+  assert.equal(publicTrades(c)[1].最新.报价席位,3)
+  assert.deepEqual(publicTrades(c)[0].历史,[publicTrades(c)[0].上次])
+  assert.equal(JSON.parse(situation(c,menu,false)).公开报价[0].历史,undefined)
+  assert.doesNotMatch(situation(c,menu,false)+JSON.stringify(publicMenu(menu)),/wire-|token|同学|nonce/)
+  assert.equal(JSON.stringify(c.room),before)
+  assert.equal(c.sent.length,0)
+  assert.equal(localChoice(menu).cmd.item,'cancel')
+  const counter=menu.find(o=>o.cmd.item==='offer')
+  assert.equal(counter.cmd.playerId,q.id)
+  assert.equal(counter.cmd.nonce,deal.id)
+  assert.equal(counter.cmd.extra.give.item,'tax')
+  assert.notEqual(counter.cmd.extra.ask.cash,50)
+  assert.equal(counter.expires,deal.expires)
+  assert(menu.some(o=>o.cmd.item==='accept'))
+  await play(c,c.room.rev,counter)
+  assert.equal(c.sent[0].nonce,deal.id)
+  c.room.paused=true
+  c.room.pausedAt=2000
+  c.time=9500
+  assert.equal(receivedTrade(c).剩余秒数,6)
+  c.room.paused=false
+  g.trades.push({...deal,id:'later',expires:20000})
+  assert.deepEqual(choices(c),[])
+  await assert.rejects(play(c,c.room.rev,counter),/局面已变化/)
+  g.trades=[{...deal,id:'replacement',expires:20000}]
+  await assert.rejects(play(c,c.room.rev,counter),/局面已变化/)
+  q.tradesUsed=2
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+  q.tradesUsed=0
+  p.items=[]
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+})
+
+test('deed negotiation retains the original initiator and only accepts a fresh property bill',()=>{
+  const {c,p,q,g}=table('roll',1)
+  g.plots[1]={owner:p.id,level:0}
+  g.plots[2]={owner:q.id,level:0}
+  p.items=['deed']
+  p.tradeSent=g.round
+  const give={plot:2},ask={plot:1,cash:g.quotes[2].price-g.quotes[1].price}
+  const bill=[2,1].map(id=>({fee:0,market:g.quotes[id].price,sale:1}))
+  const x={id:'bid',from:q.id,to:p.id,initiator:p.id,expires:9000,give,ask,bill,deed:true}
+  g.trades=[x]
+  assert(choices(c).some(o=>o.cmd.item==='accept'))
+  assert(choices(c).some(o=>o.cmd.item==='offer' && o.cmd.extra.deed && o.cmd.nonce==='bid'))
+  g.sales={2:2}
+  assert(!choices(c).some(o=>o.cmd.item==='accept'))
+  p.items=[]
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+  x.from=p.id
+  x.to=q.id
+  assert.match(choices(c)[0].label,/撤回/)
+  assert.deepEqual(choices(c,{manual:false}),[])
+})
+
+test('passive observations never take another seat or disclose its wire choices',()=>{
+  const {c,q,g}=table('roll',1)
+  q.items=['magnet','freeze']
+  g.parcels=[{holder:q.id,actionsLeft:2}]
+  const state=JSON.stringify(c.room)
+  const report=observeWait(c,Date.now()-5000)
+  assert.deepEqual(report.磁铁可选目标席位,[1,3])
+  assert.doesNotMatch(JSON.stringify(report),/wire-|nonce|playerId/)
+  assert.deepEqual(choices(c),[])
+  assert.equal(JSON.stringify(c.room),state)
+  assert.deepEqual(c.sent,[])
+})
+
+test('negotiation protects the opening bidder’s turn through a counteroffer and expiry',()=>{
+  const {c,g,p,q,deal}=negotiation()
+  c.release={iteration:73}
+  g.turn=0
+  deal.initiator=p.id
+  p.tradesUsed=0
+  assert(choices(c).every(o=>o.cmd.action==='trade'))
+  assert(choices(c).some(o=>o.cmd.item==='accept'))
+  c.time=deal.expires
+  assert.deepEqual(choices(c),[])
+  g.trades=[]
+  c.room.rev++
+  g.deadline=c.time+30000
+  assert(choices(c).some(o=>o.cmd.action==='roll'))
+  p.tradeSent=0
+  g.phase='moving'
+  q.items=['gift']
+  assert.deepEqual(choices(c),[])
+  g.phase='roll'
+  g.trades=[{...deal,initiator:q.id,expires:c.time+1000}]
+  assert(choices(c).some(o=>o.cmd.action==='roll'))
+})
+
+function pilotFor(t,c,config={},random=()=>0.5,ask=async()=>assert.fail('unexpected model request')) {
+  const pilot=new Pilot(c,()=>{},ask,undefined,random)
+  const options={...structuredClone(defaults),idleSeconds:0,chatRate:0,stickerRate:0,...config}
+  pilot.start(options,'')
+  clearInterval(pilot.timer)
+  t.after(()=>pilot.stop())
+  return pilot
+}
+const mockModel={provider:'custom',endpoints:{custom:'http://127.0.0.1:1234/v1'},models:{custom:'offline-test'}}
+const hello=(c,q)=>c.receive({type:'chat',code:c.room.code,playerId:q.id,text:'你好'})
+
+test('slider defaults, independent boundaries, single sampling per message, and unfiltered manual chat',async t=>{
+  assert.deepEqual([defaults.chatRate,defaults.stickerRate],[65,15])
+  for (const [chatRate,stickerRate,expect] of [[0,0,null],[50,50,null],[51,0,'text'],[0,51,'sticker'],[100,0,'text'],[0,100,'sticker']]) {
+    const {c,q}=table('roll',1)
+    let draws=0
+    const pilot=pilotFor(t,c,{chatRate,stickerRate},()=>{draws++;return 0.5})
+    hello(c,q)
+    for (let i=0;i<6;i++) await pilot.tick()
+    assert.equal(c.sent.length,expect?1:0)
+    if (expect) assert(c.sent[0][expect])
+    assert(draws<=2)
+    if (!chatRate && !stickerRate) {
+      await c.chat({text:'手动输入'})
+      await c.chat({sticker:'wow'})
+      assert.deepEqual(c.sent.map(m=>m.text||m.sticker),['手动输入','wow'])
+    }
+  }
+})
+
+test('incoming messages, board reactions, and lobby greetings obey frequency and readChat independently',async t=>{
+  const {c,q}=table('roll',1)
+  const pilot=pilotFor(t,c,{chatRate:100,readChat:false,reaction:'cheer'})
+  hello(c,q)
+  await pilot.tick()
+  assert.deepEqual(c.sent,[])
+  assert.equal(JSON.parse(situation(c,[],false)).最近聊天,undefined)
+  c.emit('table',[{actor:2,target:3,kind:'rent',priority:5,text:'付租'}])
+  pilot.focus.ready=0
+  await pilot.tick()
+  assert.match(c.sent[0].text,/租金/)
+  for (const rate of [0,50,100]) {
+    const {c}=table()
+    c.room.game=null
+    c.me.pos=undefined
+    const pilot=pilotFor(t,c,{chatRate:rate})
+    await pilot.tick()
+    await pilot.tick()
+    assert.equal(c.sent.length,rate===100?1:0)
+  }
+})
+
+test('an in-flight model has no authority to post after the sliders are switched off',async t=>{
+  const {c,q}=table('roll',1)
+  const pending=Promise.withResolvers()
+  const pilot=pilotFor(t,c,{...mockModel,chatRate:100,stickerRate:100},()=>0,()=>pending.promise)
+  hello(c,q)
+  const response=pilot.tick()
+  pilot.config={...pilot.config,chatRate:0,stickerRate:0}
+  pending.resolve({choice:0,text:'不能发送',sticker:'hello'})
+  await response
+  assert.equal(pilot.calls,1)
+  assert.deepEqual(c.sent,[])
+})
+
+test('model choice survives muted automatic replies and meter records token use',async t=>{
+  const {c}=table('buy')
+  const pilot=pilotFor(t,c,mockModel,()=>0,async (_cfg,_key,state,count,social)=>{
+    assert.equal(count,2)
+    assert.equal(JSON.parse(state).选项[0].choice,1)
+    assert.equal(social.chat,false)
+    assert.equal(social.sticker,false)
+    return {choice:1,text:'不能发送',sticker:'praise',usage:{input:12,output:7,total:19}}
+  })
+  await pilot.tick()
+  assert.equal(pilot.usage.total,19)
+  assert.equal(pilot.session.calls,1)
+  assert.deepEqual(c.sent.map(m=>m.action),['buy'])
+})
+
+test('idle hints require both advice and text permission, at most once per revision',async t=>{
+  for (const [chatRate,adviceRate] of [[0,100],[100,0],[50,100],[100,50],[100,100]]) {
+    const {c,q,g}=table('roll',1)
+    q.items=['magnet']
+    g.parcels=[{holder:q.id,actionsLeft:1}]
+    const pilot=pilotFor(t,c,{chatRate,adviceRate,idleSeconds:3})
+    for (let i=0;i<2;i++) {
+      pilot.nextScan=0
+      await pilot.tick()
+    }
+    assert.equal(c.sent.length,chatRate===100 && adviceRate===100?1:0)
+    if (c.sent.length) assert.match(c.sent[0].text,/磁铁/)
+  }
+})
+
+test('resident skips private rooms, honors the host, and samples an opening reminder only once',async t=>{
+  const room={phase:'lobby',count:3,humans:2,bots:1,code:'ABC123'}
+  assert.deepEqual(candidates([room,{...room,private:true},{...room,member:true},{...room,count:8}]),[room])
+  for (const rate of [0,50,100]) {
+    const {c}=table()
+    assert.equal(hostRequest(c,{host:true,text:'请所有AI离开'}),'all')
+    assert.equal(hostRequest(c,{host:false,text:'请所有AI离开'}),undefined)
+    assert.equal(hostRequest(c,{host:true,text:'AI别走'}),undefined)
+    const r=c.room
+    c.room=null
+    const config={...defaults,...mockModel,chatRate:rate}
+    const resident=new Resident({c,pilot:{active:true},settings:{config,modelKey:()=>''},log(){}},undefined,()=>0.5)
+    resident.set(true)
+    clearInterval(resident.timer)
+    t.after(()=>resident.set(false))
+    r.game=null
+    c.room=r
+    resident.joinedAt=Date.now()-25000
+    await resident.step()
+    config.chatRate=100
+    await resident.step()
+    assert.equal(c.sent.length,rate===100?1:0)
+  }
+})
+
+test('post-game social sampling does not suppress bounded, account-local review or opening statistics',async t=>{
+  for (const chatRate of [0,50,100]) {
+    const {c,p,q,g}=table()
+    const dir=mkdtempSync(join(tmpdir(),'friends-review-'))
+    t.after(()=>rmSync(dir,{recursive:true,force:true}))
+    const journal=c.journal=new Journal(dir,c,()=>{})
+    assert.equal(journal.info().entries,catalog.book.length)
+    assert.equal(journal.info().edition,catalog.release.edition)
+    assert.equal(journal.info().updates[0].number,catalog.updates[0].id)
+    const tasks=[]
+    const pilot=pilotFor(t,c,{...mockModel,chatRate},()=>0.5,async (_cfg,_key,state,_count,social)=>{
+      tasks.push(social.task)
+      assert.doesNotMatch(state,/wire-id-|同学|ABC123/)
+      if (social.task==='finish') return {text:'恭喜大家'}
+      return {review:{turningPoint:'收入',strategy:'保留现金',improvement:'抓住机会',lesson:'先算税费'}}
+    })
+    p.talent='banker'
+    p.die='steady'
+    g.cues=[{kind:'rent',actor:p.id,target:q.id,amount:300}]
+    g.log=[p.name+' 给 '+q.name+' 付租']
+    c.emit('update')
+    c.room.rev++
+    g.phase='over'
+    g.winners=[q.id]
+    g.ranking=[q.id,p.id]
+    g.cues=[]
+    c.emit('update')
+    pilot.postUntil=Date.now()+24000
+    await pilot.tick()
+    await pilot.tick()
+    assert.deepEqual(tasks,chatRate===100?['finish','review']:['review'])
+    assert.equal(c.sent.length,chatRate===100?1:0)
+    assert.match(journal.info().review.text,/先算税费/)
+    assert.equal(journal.recent[0].rent,300)
+    assert(Buffer.byteLength(journal.notes)<=MEMORY_BYTES)
+    assert.doesNotMatch(readFileSync(journal.file,'utf8'),/wire-id-|同学/)
+    for (const code of ['ABC124','ABC125','ABC126']) {
+      c.room.code=code
+      c.room.rev++
+      c.emit('update')
+    }
+    assert.equal(journal.opening('banker','steady').games,4)
+  }
+})
+
+test('a committed table event and a pending counter are distinct, and neither leaks private IDs',()=>{
+  const {c,p,q,g}=negotiation()
+  const before=structuredClone(c.room)
+  before.game.trades=[]
+  c.room.rev++
+  const announced=tableEvents(before,c.room,c.board)
+  assert.equal(announced.filter(e=>e.kind==='quote').length,2)
+  assert(announced.every(e=>!e.priority))
+  assert.doesNotMatch(JSON.stringify(announced),/wire-|token|同学/)
+  const pending=structuredClone(c.room)
+  c.room.rev++
+  g.trades=[]
+  g.cues=[{actor:p.id,target:q.id,kind:'trade'}]
+  assert.deepEqual(tableEvents(pending,c.room,c.board).map(e=>e.kind),['trade'])
+})
+
+test('late choices are discarded after a competing state revision or a pause',async t=>{
+  for (const pause of [true,false]) {
+    const {c}=table('buy')
+    const pending=Promise.withResolvers()
+    const pilot=pilotFor(t,c,mockModel,()=>0,()=>pending.promise)
+    const run=pilot.tick()
+    if (pause) pilot.pause()
+    else {
+      c.room.rev++
+      c.emit('update')
+    }
+    pending.resolve({choice:1,text:'过期的消息'})
+    await run
+    assert.deepEqual(c.sent,[])
+    assert.equal(pilot.usage.pending,0)
+  }
+})
+
+test('provider failure uses the local fallback without repeating the same purchase',async t=>{
+  const {c}=table('buy')
+  const pilot=pilotFor(t,c,mockModel,()=>0,async()=>{ throw Object.assign(new Error('模型不可用'),{status:401}) })
+  await pilot.tick()
+  await pilot.tick()
+  assert.equal(pilot.cooldown,Infinity)
+  assert.equal(pilot.calls,1)
+  assert.deepEqual(c.sent.map(m=>m.action),['buy'])
+})
+
+test('seat aliases mask pasted invites, contact details and credential strings without editing the local chat',()=>{
+  const {c,q,g}=table()
+  q.name='昵称(一)+'
+  g.log=[q.name+' 交租金']
+  const text='你好 '+q.name+' '+q.id+' https://example.invalid/?room=ABC123#key=hidden-invite person@example.invalid Bearer offline-token'
+  c.receive({type:'chat',code:c.room.code,playerId:q.id,text})
+  const data=situation(c,choices(c),true)
+  assert.doesNotMatch(data,/ABC123|wire-id|昵称|example\.invalid|hidden-invite|offline-token/)
+  assert.match(data,/第2席/)
+  assert.match(data,/你好/)
+  assert.equal(c.chats.at(-1).text,text)
+  assert(!JSON.parse(situation(c,choices(c),false)).最近聊天)
+})
+
+test('separate accounts on the same host cannot read each other’s replay summaries',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'friends-isolation-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const {c,g,p}=table('over')
+  delete c.user.uid
+  g.winners=[p.id]
+  const first=new Journal(dir,c,()=>{})
+  first.capture()
+  const secondGame=table().c
+  secondGame.user={id:'second-user'}
+  const second=new Journal(dir,secondGame,()=>{})
+  assert.notEqual(first.dir,second.dir)
+  assert(first.info().review)
+  assert.equal(second.info().review,undefined)
+})

@@ -1,0 +1,33 @@
+appId: io.github.czqclm.gaogao.friends
+productName: 糕糕的AI朋友们
+asar: true
+files:
+  - desktop/*.mjs
+  - desktop/preload.cjs
+  - agent/*.mjs
+  - agent/gui/*.{js,css,png,html}
+  - agent/gui/art/*.webp
+  - game/catalog.json
+  - LICENSE
+  - NOTICE.md
+npmRebuild: false
+icon: build/icon.png
+mac:
+  category: public.app-category.games
+  target: zip
+  identity: "-"
+  hardenedRuntime: false
+  notarize: false
+  artifactName: Gaogao-Friends-macOS-${arch}.zip
+win:
+  target: nsis
+  artifactName: Gaogao-Friends-Windows-${arch}.exe
+nsis:
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+linux:
+  target: AppImage
+  category: Game
+  executableName: gaogao-friends
+  artifactName: Gaogao-Friends-Linux-${arch}.AppImage

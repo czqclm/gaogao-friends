@@ -1,0 +1,75 @@
+name: Desktop release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, platform: linux, arch: x64, target: AppImage, file: Linux-x64.AppImage }
+          - { runner: windows-2025, platform: win, arch: x64, target: nsis, file: Windows-x64.exe }
+          - { runner: macos-15, platform: mac, arch: arm64, target: zip, file: macOS-arm64.zip }
+          - { runner: macos-15-intel, platform: mac, arch: x64, target: zip, file: macOS-x64.zip }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - run: npx --no-install electron-builder --${{ matrix.platform }} ${{ matrix.target }} --${{ matrix.arch }} --publish never
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a node scripts/smoke.mjs
+      - if: runner.os != 'Linux'
+        run: node scripts/smoke.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: client-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/Gaogao-Friends-${{ matrix.file }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: client-*
+          path: packages
+          merge-multiple: true
+      - name: Publish all verified platforms together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd packages
+          for name in Windows-x64.exe Linux-x64.AppImage macOS-arm64.zip macOS-x64.zip; do
+            test -s "Gaogao-Friends-$name"
+          done
+          test "$(find . -type f | wc -l)" -eq 4
+          sha256sum Gaogao-Friends-* > SHA256SUMS
+          sed "s/@VERSION@/$GITHUB_REF_NAME/g" ../docs/release.md > "$RUNNER_TEMP/notes.md"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "糕糕的AI朋友们 $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" Gaogao-Friends-* SHA256SUMS
+          gh release edit "$GITHUB_REF_NAME" --draft=false --latest

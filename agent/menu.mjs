@@ -1,0 +1,336 @@
+// Commands, recipient IDs and offer tokens are bound to a specific revision.
+// A model can only pick a numbered label from this local list.
+import {
+  active, bankPrice, buildPrice, buyoutsLeft, canPlayCard, cost, diceTypes, frozen, inventory,
+  itemName, lawyerReady, ordinary, partner, preview, shopPrice, talents, bailPrice, tax, tradesLeft, upgrades
+} from './headless.mjs'
+
+export const liveBoard = c => c.room.game?.gradedLand === false && c.legacyBoard ? c.legacyBoard : c.board
+export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity)
+export const publicMenu = menu => menu.map(({ label }, i) => ({ choice:i+1, label }))
+
+// Bind the menu slot to one incoming offer for the lifetime of this revision.
+// An expired offer must never cause the same choice number to accept the next.
+function incoming(c) {
+  const r=c.room, p=c.me, g=r?.game
+  if (!p || p.out || !g?.trades?.length || g.phase==='over') return
+  const x=g.trades.find(o=>o.to===p.id)
+  const now=r.paused ? r.pausedAt : c.now()
+  if (x?.id && x.expires>now) return x
+}
+
+export function receivedTrade(c,x=incoming(c)) {
+  if (!x) return
+  const board=liveBoard(c), r=c.room
+  const seat=id=>r.players.findIndex(o=>o.id===id)+1
+  const terms=bid=>{
+    const mine=bid.from===c.me.id
+    return {报价席位:seat(bid.from),我收:basket(board,mine?bid.ask:bid.give),我付:basket(board,mine?bid.give:bid.ask),
+      我方税:bid.bill?.[mine?0:1]?.fee}
+  }
+  const now=r.paused ? r.pausedAt : c.now()
+  return {发起席位:seat(x.initiator || x.from),剩余秒数:Math.max(0,Math.ceil((x.expires-now)/1000)),
+    换地契约:x.deed,报价次数:1+(x.history?.length || 0),最新:terms(x),
+    上次:x.history?.length ? terms(x.history.at(-1)) : undefined}
+}
+
+function basket(board,bag) {
+  return [bag.cash && bag.cash + ' 金币', bag.item && itemName(board,bag.item),
+    bag.plot && board.tiles[bag.plot]?.name].filter(Boolean).join(' + ')
+}
+
+export function publicTrades(c,{history=true}={}) {
+  const r=c.room, g=r?.game
+  if (!g?.trades?.length || g.phase==='over') return []
+  const board=liveBoard(c), now=r.paused ? r.pausedAt : c.now()
+  const seat=id=>r.players.findIndex(p=>p.id===id)+1
+  const terms=x=>({报价席位:seat(x.from),收件席位:seat(x.to),交付:basket(board,x.give),索取:basket(board,x.ask),
+    报价方税:x.bill?.[0]?.fee,收件方税:x.bill?.[1]?.fee})
+  return g.trades.filter(x=>x.expires>now).map(x=>({
+    发起席位:seat(x.initiator || x.from),剩余秒数:Math.ceil((x.expires-now)/1000),
+    换地契约:!!x.deed,报价次数:(x.history?.length || 0)+1,最新:terms(x),
+    上次:x.history?.length ? terms(x.history.at(-1)) : undefined,
+    历史:history ? (x.history || []).map(terms) : undefined
+  }))
+}
+
+function availableForTrade({room,g},p) {
+  return p && !p.auto && !p.out && (p.online || p.bot) && !frozen(p) &&
+    p.tradeDone!==g.round && !p.pick && !room.players.some(q=>q.pick?.from===p.id)
+}
+function transferable({room,g},p,n) {
+  const lot=g.plots?.[n]
+  return lot?.owner===p.id && g.quotes?.[n]?.price>0 && !active(p,lot.protectedUntil) &&
+    !active(p,lot.sealedUntil) && !(lot.tradeAgain>g.round) &&
+    !(room.players[g.turn]?.pos===n && ['upgrade','buyout'].includes(g.phase))
+}
+
+function asset(s,p,bag,deed) {
+  const {plot=0,item=''}=bag
+  if (deed && (!plot || item)) return
+  if (plot && !transferable(s,p,plot)) return
+  const card=item && s.board.items.find(it=>it.id===item)
+  if (item && (!ordinary(item) || !p.items?.includes(item) || !card)) return
+  const market=plot ? s.g.quotes[plot].price : 0
+  return {plot,item,market,value:market+Math.floor((card?.price || 0)/2)}
+}
+
+function price(s,peer,give,ask,deed) {
+  const a=asset(s,s.p,give,deed), b=asset(s,peer,ask,deed)
+  if (!a || !b || !(a.value+b.value) || a.item && a.item===b.item) return
+  const fee=deed ? 0 : tax(s.g,s.p,b.plot,b.market)
+  const theirs=deed ? 0 : tax(s.g,peer,a.plot,a.market)
+  // A positive balance is paid by us. Apply both taxes after the transfer.
+  function allowed(cash) {
+    if (!Number.isInteger(cash) || Math.abs(cash)>9999 || s.p.cash-cash<fee || peer.cash+cash<theirs) return false
+    const left=a.value+Math.max(cash,0), right=b.value+Math.max(-cash,0)
+    const gap=Math.abs(left-right)
+    return gap<=100 && gap*5<=Math.min(left,right)
+  }
+  return {a,b,fee,theirs,allowed}
+}
+
+function currentBill({g},x,quote) {
+  const {a,b,fee,theirs,allowed}=quote
+  if (x.give.cash && x.ask.cash || !allowed((x.ask.cash || 0)-(x.give.cash || 0))) return false
+  return [b,a].every(({plot,market},i)=>{
+    const bill=x.bill?.[i]
+    return bill?.fee===(i ? fee : theirs) && (!plot || bill.market===market &&
+      bill.sale===Math.max(1,g.sales?.[plot] || 0) && (g.plots[plot].business || '')===(bill.business || ''))
+  })
+}
+
+// Provide a compact selection of balanced deals. Counteroffers keep both
+// baskets and the original deed, switch payer perspective and change price.
+function proposal(s,peer,give,ask,deed,previous) {
+  const quote=price(s,peer,give,ask,deed)
+  if (!quote) return []
+  const {a,b,allowed,fee}=quote, seat=s.room.players.indexOf(peer)+1
+  const fair=b.value-a.value
+  const old=previous && (previous.ask.cash || 0)-(previous.give.cash || 0)
+  const pack=({plot,item},cash)=>({plot,item,cash:Math.max(0,cash)})
+  const candidates=[]
+  function consider(cash) {
+    if (cash===old || !allowed(cash) || candidates.some(x=>x.cash===cash)) return
+    const extra={give:pack(a,cash),ask:pack(b,-cash),deed}
+    const args={item:'offer',playerId:peer.id,extra}
+    if (previous) args.nonce=previous.id
+    const label=(previous?'还价':'公开报价')+' · 第'+seat+'席'+(deed?' · 换地契约':'')+
+      ' · 收 '+basket(s.board,extra.ask)+' / 付 '+basket(s.board,extra.give)+' · 税 '+fee+
+      ' · 余 '+(s.p.cash-cash-fee)
+    candidates.push({cash,label,args})
+  }
+  consider(fair)
+  if (previous) consider(fair-10)
+  for (let d=1; d<=100 && !candidates.length; d++) {
+    consider(fair-d)
+    if (!candidates.length) consider(fair+d)
+  }
+  return candidates
+}
+
+function holdings(s,p) {
+  const plots=Object.keys(s.g.plots || {}).map(Number).filter(n=>transferable(s,p,n))
+  const items=[...new Set(p.items || [])].filter(ordinary)
+  return {plots,items}
+}
+
+function starters(s,add) {
+  const {room,g,p}=s
+  if (!s.turn || g.visit || p.tradeSent===g.round || !tradesLeft(g,p)) return
+  const mine=holdings(s,p)
+  const deed=canPlayCard(s) && p.items?.includes('deed')
+  for (const peer of room.players) {
+    if (peer.id===p.id || !availableForTrade(s,peer)) continue
+    const {plots,items}=holdings(s,peer)
+    const paired=n=>Number(g.plots[partner(s.board.tiles[n])]?.owner===p.id)
+    plots.sort((a,b)=>paired(b)-paired(a) || g.quotes[a].price-g.quotes[b].price)
+    // Bound each category to one usable example per seat. Include a cash
+    // purchase, a swap, and a card deal without generating a cartesian menu.
+    const offer=(give,ask,contract=false)=>{
+      const [option]=proposal(s,peer,give,ask,contract)
+      if (option) add(option.label,'trade',option.args,-1)
+      return !!option
+    }
+    if (!plots.some(plot=>offer({},{plot}))) mine.plots.some(plot=>offer({plot},{}))
+    if (plots.length && mine.plots.length) {
+      plots.some(plot=>mine.plots.some(own=>offer({plot:own},{plot},!!deed)))
+    }
+    if (!items.some(item=>offer({},{item}))) mine.items.some(item=>offer({item},{}))
+  }
+}
+
+const dealPhases=new Set(['roll','path','buy','buyout','upgrade','shop'])
+
+// A protected turn resumes only when the server sends the next revision.
+// Expiry on our local clock must not repurpose a stale action button.
+export function negotiating(c) {
+  const r=c.room, g=r?.game
+  if (c.release?.iteration<73 || !g || g.rollOffer || g.visit || !dealPhases.has(g.phase)) return false
+  const current=r.players[g.turn]?.id
+  return !!current && !!g.trades?.some(bid=>(bid.initiator || bid.from)===current)
+}
+
+function tradeMenu(s,menu,manual) {
+  const {room,g,p,now}=s
+  if (g.rollOffer || !dealPhases.has(g.phase) && !(g.phase==='moving' && s.legacyTrade)) return
+  const cutoff=g.endsAt ? g.endsAt-30000 : Infinity
+  const open=now<cutoff && !(room.config.mode==='rounds' && g.round>=room.config.rounds) &&
+    availableForTrade(s,p)
+  const main=menu.length>0
+  function add(label,action,args,score,expires=cutoff) {
+    menu.push({label,cmd:{action,...args},score,expires})
+  }
+  if (open && !s.held && (manual || main)) starters(s,add)
+  // Keep slots stable within a revision, even when a timer expires before
+  // the next snapshot. A later offer may never inherit an expired button.
+  if (now>=cutoff) return
+  const offers=(g.trades || []).filter(x=>x.to===p.id || x.from===p.id)
+  for (const x of offers) {
+    if (!x.id || x.expires<=now) break
+    const expires=Math.min(x.expires,cutoff)
+    const incoming=x.to===p.id
+    const peer=room.players.find(q=>q.id===(incoming ? x.from : x.to))
+    if (!peer) continue
+    const give=incoming ? x.ask : x.give, ask=incoming ? x.give : x.ask
+    const seat=room.players.indexOf(peer)+1
+    const label=' · 第'+seat+'席'+(x.deed?' · 换地契约':'')+' · 收 '+basket(s.board,ask)+' / 付 '+basket(s.board,give)+
+      ' · 税 '+(x.bill?.[incoming?1:0]?.fee ?? '待核对')
+    const cancel={item:'cancel',nonce:x.id}
+    if (!incoming) {
+      if (manual) add('撤回报价'+label,'trade',cancel,-1,expires)
+      continue
+    }
+    add('拒绝交易'+label,'trade',cancel,main?-1:1,expires)
+    const initiator=room.players.find(o=>o.id===(x.initiator || x.from))
+    if (!open || !availableForTrade(s,peer) || !initiator || !tradesLeft(g,initiator) ||
+        x.deed && !initiator.items?.includes('deed')) continue
+    const quote=price(s,peer,give,ask,x.deed)
+    if (quote && currentBill(s,x,quote)) add('接受交易'+label,'trade',{item:'accept',nonce:x.id},-1,expires)
+    for (const offer of proposal(s,peer,give,ask,!!x.deed,x)) add(offer.label,'trade',offer.args,-1,expires)
+  }
+}
+
+export function choices(c,{manual=true,trades=true}={}) {
+  const r = c.room, g = r?.game, p = c.me, now = c.now()
+  const menu = []
+  if (c.status !== 'online' || !p?.online || p.bot || p.auto || p.out || (c.user?.id && c.user.id!==p.id) || !r?.players.some(o=>o.id===p.id) || r.paused || !g ||
+      g.phase === 'over' || now >= deadline(g)) return menu
+  const board = liveBoard(c), t = board.tiles[p.pos], x = g.plots?.[p.pos]
+  const s = { board, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
+    held:negotiating(c), legacyTrade:c.release?.iteration===72 }
+  const add = (label, action, args = {}, score = 0) => menu.push({ label, score, cmd:action ? { action, ...args } : null })
+  const locked = frozen(p)
+  const skip = () => add('放弃本次操作', 'skip', {}, 1)
+  const dieName = id => (diceTypes[id] || [id]).join(' · ')
+  const retain = r.config.mode === 'last' ? 500 : 180
+  if (g.phase === 'opening') {
+    if (!g.opening?.[p.id] || g.opening[p.id].rolls?.length) return []
+    for (const [value, id] of (p.talents?.length ? p.talents : ['默认']).entries()) {
+      for (const item of p.diceOffers?.length ? p.diceOffers : Object.keys(diceTypes)) {
+        const talent = talents[id]?.[0] || id
+        const record = c.journal?.opening(id,item)
+        const hint = record ? ' · 同模式 '+record.games+' 局 '+record.wins+' 胜' : ''
+        add(talent + ' · ' + dieName(item)+hint, 'openingRoll', { item, value },
+          (['rich','architect','banker'].includes(id) ? 4 : 0) + (item === 'steady' ? 2 : 0)+(record?.weight || 0))
+      }
+    }
+  } else if (g.phase === 'ballot') {
+    if (g.ballot && !g.ballot.voted?.[p.id]) {
+      const greed = g.ballot.kind === 'greed'
+      if (!greed || r.config.mode !== 'last' || p.cash >= 100) add(greed ? '打开宝箱' : '红箱', 'ballot', {value:g.round, piece:1})
+      add(greed ? '不开宝箱' : '蓝箱', 'ballot', {value:g.round, piece:2}, 1)
+    }
+  } else if (g.phase === 'auction') {
+    const a = g.auction
+    if (a && !locked && ![a.sellerId, a.bidderId].includes(p.id)) {
+      const price=a.price+(a.bidderId ? 50 : 0)
+      const total=price+tax(g,p,a.tileId,price)
+      if (p.cash >= total) {
+        const market = g.quotes[a.tileId]?.price
+        add('竞拍 ' + board.tiles[a.tileId].name + ' · 出价 ' + price + ' 含税 ' + total + ' 市价 ' + market,
+          'bid', {value:price}, total <= market && p.cash - total >= retain ? 4 : 0)
+        add('暂不跟价', null, {}, 1)
+      }
+    }
+  } else if (s.turn && !s.held) {
+    switch (g.phase) {
+      case 'roll':
+        if (p.pick) {
+          p.pick.items.forEach((id,value) => add('领取 ' + itemName(board,id), 'pickReward', {value}))
+        } else if (g.rollOffer) {
+          add('保留 ' + g.rollOffer + ' 点', 'keep', {}, g.rollOffer > 2 ? 2 : 0)
+          if (!p.blockReturn) add('重掷一次', 'rethrow', {}, 1)
+        } else {
+          add('掷骰', 'roll', {}, 10)
+          if (Math.floor(p.walked / 48) > (p.changedLap || 0)) {
+            for (const item of Object.keys(diceTypes)) if (item !== (p.die || 'normal')) add('换骰 · ' + dieName(item), 'changeDie', {item})
+          }
+          inventory(s,add)
+        }
+        break
+      case 'path':
+        for (const value of [0,1]) {
+          const n = t.city*2+value, route = g.routes?.[n]
+          const stop = preview(s,g.steps,value)
+          add([value ? '挑战' : '机遇',route?.name,route?.detail,'预计到 ' + stop].filter(Boolean).join(' · '),
+            'path', {value}, n === g.featured ? 5 : 0)
+        }
+        break
+      case 'buy':
+      case 'buyout': {
+        const empty = g.phase === 'buy'
+        const seller=r.players.find(o=>o.id===x?.owner)
+        const price=g.quotes?.[p.pos]?.proceeds
+        const total=empty ? bankPrice(s,t) : price && cost(g,p,price,t).total
+        const lawyer=!empty && lawyerReady(seller)
+        const available=empty ? !x?.owner : price>0 && seller && seller.id!==p.id &&
+          !active(seller,x.protectedUntil) && buyoutsLeft(g,p) && !(p.buyoutRound>g.round) && g.news!=='crackdown'
+        if (!locked && p.cash>=total && available) {
+          add((empty ? '买入 ' : '收购含税 ') + t.name + ' · ' + total + (lawyer ? ' · 律师拦截' : ''),
+            g.phase, {}, !lawyer && p.cash-total >= (empty ? retain : retain+500) ? 4 : 0)
+        }
+        skip()
+        break
+      }
+      case 'upgrade': {
+        for (const {label,text} of upgrades(s,p.pos)) {
+          add('升级 ' + label,'upgrade',{text},p.cash-buildPrice(s,t)>=retain?4:0)
+        }
+        if (x?.owner===p.id && g.quotes?.[p.pos]?.price) {
+          add('拍卖 ' + t.name + ' · 起拍 ' + Math.ceil(g.quotes[p.pos].price/2), 'auction')
+        }
+        skip()
+        break
+      }
+      case 'shop':
+        for (const it of board.items) {
+          const price = shopPrice(s,it)
+          if (!locked && price <= p.cash) add(it.name + ' · ' + price + ' · ' + it.desc, 'shop', {item:it.id},
+            price <= 180 && p.cash-price > 900 && (p.items?.length || 0) < 3 && ['guard','steal','counter'].includes(it.id) ? 2 : 0)
+        }
+        skip()
+        break
+      case 'prize': case 'challenge': case 'chanceChoice':
+        if (g.card?.playerId && g.card.playerId!==p.id) break
+        for (const o of g.card?.choices || []) add([o.label,o.detail].filter(Boolean).join(' · '),'choose',{value:o.value},2)
+        skip()
+        break
+      case 'defense':
+        if (p.spirit === 'snow') add('雪精灵抵挡', 'defend', {item:'snow'}, 4)
+        for (const item of ['reflect','counter']) if (p.items?.includes(item)) add(itemName(board,item), 'defend', {item}, 3)
+        add('承受本次效果', 'defend', {item:'pass'})
+        break
+      case 'jailed':
+        if (p.jailed && !p.hospital) {
+          if (p.cash >= bailPrice(g)) add('保释 · ' + bailPrice(g), 'bail', {}, 2)
+          add('停一回合','skip')
+        }
+        break
+      case 'result':
+        if (g.card?.playerId === p.id) add('确认结算', 'ack')
+    }
+  }
+  if (trades && (c.release?.iteration ?? 72)>=72) tradeMenu(s,menu,manual)
+  return menu
+}

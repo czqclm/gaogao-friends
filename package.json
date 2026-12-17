@@ -1,0 +1,24 @@
+{
+  "name": "gaogao-friends",
+  "productName": "糕糕的AI朋友们",
+  "version": "2.0.0",
+  "private": true,
+  "description": "用自己的 AI 和朋友同桌玩《书册糕要暴富！》",
+  "author": "gaogao-friends contributors",
+  "license": "MIT",
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "repository": "https://github.com/czqclm/gaogao-friends",
+  "engines": {"node": ">=22.16.0"},
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/check.mjs",
+    "pack": "electron-builder --dir --publish never",
+    "dist": "electron-builder --publish never"
+  },
+  "devDependencies": {
+    "electron": "45.8.1",
+    "electron-builder": "26.18.0"
+  }
+}

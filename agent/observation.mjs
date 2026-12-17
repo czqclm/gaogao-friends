@@ -1,0 +1,114 @@
+import { bankPrice, cost, lawyerReady, partner, rentInfo, shopPrice } from './headless.mjs'
+import { choices, liveBoard, negotiating } from './menu.mjs'
+
+const phases = {
+  roll:'掷骰前选择道具或骰子', shop:'商店选购', path:'岔路选路', buy:'决定是否购买空地',
+  buyout:'考虑收购', upgrade:'选择升级或拍卖', challenge:'挑战答题', chanceChoice:'机遇选择',
+  prize:'选择奖励', defense:'等待防御', jailed:'考虑保释', auction:'等待竞价', ballot:'等待全桌投票',
+  opening:'选择天赋和骰子', order:'公布顺序', moving:'棋子移动', result:'确认结算', chance:'展示机遇', over:'赛后交流'
+}
+
+export function parcels(r) {
+  const g = r.game
+  return (g?.parcels || (g?.parcel ? [g.parcel] : [])).map(pkg=>({
+    持有人席位:r.players.findIndex(o=>o.id===pkg.holder)+1, 道具:pkg.plus?'恶作剧快递 Plus':'恶作剧快递',
+    剩余行动数:pkg.actionsLeft, 到期轮次:pkg.expires, 本次行动已转手:!!pkg.passed
+  }))
+}
+
+export function observeWait(c, since) {
+  const r = c.room, g = r?.game
+  if (!g || r.paused || negotiating(c) || !phases[g.phase] || ['order','moving','result','chance','over'].includes(g.phase)) return
+  const p = r.players[g.turn]
+  const group = ['ballot','opening','auction'].includes(g.phase)
+  if (!group && (!p || p.out || p.bot || p.auto || !p.online || p.id === c.user.id)) return
+  const remaining = Math.min(g.deadline || Infinity, g.endsAt || Infinity)-c.now()
+  if (!Number.isFinite(remaining) || remaining < 1000) return
+  const board = liveBoard(c)
+  const report = {
+    当前进程:phases[g.phase], 停留秒数:Math.floor((Date.now()-since)/1000),
+    剩余秒数:Math.ceil(remaining/1000)
+  }
+  if (group) return report
+  // Use the acting player's public menu only as evidence. Never pass their
+  // commands, identifiers, or trade offers into our own action list.
+  const s = {board,room:r,me:p,now:()=>c.now(),release:c.release,status:c.status,legacyBoard:c.legacyBoard}
+  const menu = choices(s,{trades:false}).filter(o=>o.cmd)
+  const tile = board.tiles[p.pos]
+  report.行动人席位 = g.turn+1
+  report.所在格 = tile.name
+  report.本轮后续行动人数 = r.players.slice(g.turn+1).filter(o=>!o.out).length
+  if (r.config.mode==='rounds') report.剩余完整轮数 = Math.max(0,r.config.rounds-g.round)
+  const closing = g.closing?.[p.id]
+  if (closing?.[g.phase]) report.终局预估 = closing[g.phase]
+  if (g.phase==='buy' || g.phase==='buyout') {
+    const purchase = menu.find(o=>o.cmd.action===g.phase)
+    const owner = r.players.find(o=>o.id===g.plots?.[p.pos]?.owner)
+    if (owner && lawyerReady(owner)) report.律师拦截 = true
+    if (!purchase || report.律师拦截) {
+      report.可购入 = false
+    } else {
+      const q = owner ? cost(g,p,g.quotes[p.pos].proceeds,tile) : {tax:0,total:bankPrice({g,p},tile)}
+      const plot = {level:g.plots?.[p.pos]?.level ?? 0,business:g.plots?.[p.pos]?.business}
+      const count = Object.entries(g.plots || {}).filter(([id,x])=>x.owner===p.id && board.tiles[id].city===tile.city).length
+      report.购地 = {含税实付:q.total,税额:q.tax,买后现金:p.cash-q.total,净资产即时变化:q.tax ? -q.tax : 0,
+        买后净资产:g.worth?.[p.id] == null ? undefined : g.worth[p.id]-q.tax,
+        买后同城地数:count+1,能配对:g.plots?.[partner(tile)]?.owner===p.id,
+        常规租金参考:rentInfo(tile,plot,p,g).rent}
+    }
+  }
+  if (g.phase==='path') report.路线与预计落点 = menu.map(o=>o.label)
+  if (g.phase==='upgrade') report.经营选项 = menu.map(o=>o.label)
+  if (g.phase === 'shop') {
+    const allowed = new Set(menu.filter(o=>o.cmd.action==='shop').map(o=>o.cmd.item))
+    report.买得起的道具 = board.items.filter(it=>allowed.has(it.id)).map(it=>[it.name,shopPrice({room:r,g,p},it)])
+    report.购物后新增手牌税 = (p.items?.length||0)>=4 ? 80 : 0
+    if ((p.items?.length||0)>=4) report.商店提示 = '手里已有四张或更多卡，继续买牌要考虑回合末的手牌税。'
+  }
+  if (g.phase === 'roll') {
+    report.可用道具与目标 = menu.filter(o=>o.cmd.action==='use').slice(0,12).map(o=>o.label)
+    if (r.config.mode==='rounds') {
+      const freeze = menu.filter(o=>o.cmd.item==='freeze').map(({cmd})=>{
+        const left = report.剩余完整轮数 + Number(cmd.value>g.turn)
+        const note = left===0 ? '已无后续常规行动，不建议冻结' :
+          left===1 ? '仅剩一次常规行动，想限制其购地就要现在冻，等下轮再冻会错过' :
+          '现在冻会限制其下次行动的购地、购物和交易'
+        return '第'+(cmd.value+1)+'席：'+note
+      })
+      if (freeze.length) report.冻结时机 = freeze
+    }
+    report.本回合还可用牌上限 = Math.max(0,3-(g.itemsUsed||0))
+    if (p.pick || g.rollOffer) report.当前选项 = menu.map(o=>o.label)
+    if (p.pick) report.当前进程 = '领取道具奖励'
+    if (g.rollOffer) report.当前进程 = '决定是否重掷'
+    const urgent = parcels(r).filter(x=>x.持有人席位===g.turn+1 && !x.本次行动已转手 &&
+      x.剩余行动数>0 && x.剩余行动数<=r.players.filter(o=>!o.out).length)
+    if (urgent.length) {
+      const targets = menu.filter(o=>o.cmd.action==='use' && o.cmd.item==='magnet').map(o=>o.cmd.value+1)
+      if (targets.length) {
+        report.磁铁可选目标席位 = targets
+        report.可提醒 = '恶作剧快递将在 '+Math.min(...urgent.map(x=>x.剩余行动数))+' 次行动后到期，可尝试用磁铁卡吸人同格转手。可能被防御，不能保证成功。'
+      }
+    }
+  }
+  return report
+}
+
+export function resultInfo(c) {
+  const r = c.room, g = r.game
+  const seat = id=>r.players.findIndex(o=>o.id===id)+1
+  const winners = g.winners || []
+  const ranking = g.ranking || []
+  return {
+    获胜席位:winners.map(seat), 我获胜:winners.includes(c.user.id), 我的净资产:g.worth?.[c.user.id],
+    我的地产数:Object.values(g.plots || {}).filter(x=>x.owner===c.user.id).length,
+    名次顺序:ranking.map(id=>({席位:seat(id),净资产:g.worth?.[id],出局:r.players[seat(id)-1]?.out})),
+    关键收支:g.highlights?.[c.user.id]?.text
+  }
+}
+
+export function finalMessage(summary) {
+  if (summary.我获胜) return '拿下啦！'+(summary.我的地产数?'这局攒了'+summary.我的地产数+'块地，':'')+'大家打得真精彩 🎉'
+  const winner = summary.获胜席位[0]
+  return (winner ? '恭喜第'+winner+'席！' : '大家辛苦啦！')+'这局我还差点火候，下次再战 👏'
+}
