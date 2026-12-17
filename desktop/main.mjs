@@ -36,7 +36,8 @@ async function applyUpdate(restart) {
     const state=await updater.start()
     if (state.stage!=='installing') return state
     if (restart && process.platform!=='win32') {
-      app.relaunch(process.platform==='linux'?{execPath:process.env.APPIMAGE,args:[]}:undefined)
+      if (process.platform==='linux') app.relaunch({execPath:process.env.APPIMAGE,args:[]})
+      else app.relaunch()
     }
     if (restart) quit()
     return state

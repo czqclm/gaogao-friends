@@ -11,7 +11,7 @@ export function modeTitle({mode,rounds,minutes}) {
 
 export function roomConfig(current,{mode,rounds,minutes,seconds}) {
   if (mode===undefined) {
-    if (rounds!==undefined) mode='rounds' // Legacy MCP and CLI forms.
+    if (rounds!==undefined) mode='rounds'
     else if (seconds!==undefined && minutes===undefined) mode=current.mode
     else throw Error('请选择要更改的赛制或每次操作秒数')
   }
@@ -23,14 +23,4 @@ export function roomConfig(current,{mode,rounds,minutes,seconds}) {
     if (!Number.isInteger(next[key]) || next[key]<min || next[key]>max) throw Error(label+'应为 '+min+'～'+max+' 的整数')
   }
   return next
-}
-
-export function parseRules(args) {
-  const [first,...tail]=args
-  const mode=Object.hasOwn(modes,first)?first:'rounds'
-  const params=first===mode?tail:args
-  const valid=mode==='last'?params.length<=1:params.length>=1&&params.length<=2
-  if (!valid || params.some(x=>!/^\d+$/.test(x))) throw Error('请使用 rules last [秒数]、rules rounds 轮数 [秒数] 或 rules time 分钟 [秒数]')
-  const [n,seconds]=params.map(Number)
-  return mode==='last'?{mode,seconds:n}:mode==='time'?{mode,minutes:n,seconds}:{mode,rounds:n,seconds}
 }

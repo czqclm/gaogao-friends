@@ -123,7 +123,9 @@ test('reasoning switches and levels are validated against the actual wire protoc
   const q4 = body('qwen','qwen4-max','xhigh')
   assert.equal(q4.reasoning_effort,'xhigh')
   assert.equal(q4.thinking_budget,undefined)
-  assert.throws(()=>body('custom','some-model','low'),/档位/)
+  assert.equal(body('custom','some-model','low').reasoning_effort,'low')
+  assert.equal(body('custom','some-model','auto').reasoning_effort,undefined)
+  assert.throws(()=>body('openai','unknown-model','low'),/档位/)
   assert.throws(()=>body('mimo','mimo-v2.5-tts'),/文本/)
 })
 

@@ -315,7 +315,7 @@ function renderEffort(preserve=false) {
   effort.innerHTML = mode.value !== 'on' ? '<option value="">'+(mode.value === 'off'?'不思考':'默认')+'</option>' :
     caps.efforts.map(x=>'<option value="'+x+'">'+(x==='enabled'?'自动':levels[x]+' · '+x)+'</option>').join('')
   if (caps.efforts.includes(level) && mode.value==='on') effort.value = level
-  $('effortHint').textContent = caps.control==='budget' && mode.value==='on' ? '低、中、高分别限制思考用量为 1024、2048、3072 tokens。' : !has ? (caps.kind === 'unknown'?'未确认可用档位，使用模型默认参数。':'此模型不支持思考强度调节。') :
+  $('effortHint').textContent = caps.control==='generic' ? '自定义模型默认不指定思考参数。若网关支持所选协议的强度参数，可手动选择并测试。' : caps.control==='budget' && mode.value==='on' ? '低、中、高分别限制思考用量为 1024、2048、3072 tokens。' : !has ? (caps.kind === 'unknown'?'未确认可用档位，使用模型默认参数。':'此模型不支持思考强度调节。') :
     fixed ? '此模型仅支持开启或关闭思考。' : !caps.off ? '此模型不支持关闭思考。强度越高，越容易超过回合时限。' :
     mode.value === 'on' ? '强度越高，响应可能越慢。超时由本地策略接替。' : ''
 }

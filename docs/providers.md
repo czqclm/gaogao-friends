@@ -41,7 +41,7 @@
 
 ## 思考与延时
 
-「模型默认」不发送思考控制参数，默认是否思考由服务端决定。手动输入未识别的模型或网关别名时，只提供该选项。模型列表通常无法说明每个型号的参数范围，界面与请求发送前都按已知型号检查。
+「模型默认」不发送思考控制参数，默认是否思考由服务端决定。内置服务未识别的模型只提供该选项。自定义网关使用别名时可手动尝试低、中、高档。Chat 发送 reasoning_effort，Responses 发送 reasoning.effort，Claude 发送自适应思考和 output_config.effort，Gemini 发送 thinkingLevel。若接口不兼容，请恢复模型默认并重新测试。模型列表通常无法说明每个型号的参数范围，界面与请求发送前都按已知型号检查。
 
 - OpenAI 使用 `reasoning.effort`。部分模型不允许关闭思考。Claude 按型号使用自适应思考与 `output_config.effort`，部分旧型号使用思考预算。
 - Gemini 3 和 4 使用原生强度。`minimal` 表示极低思考量，仍可能产生思考用量。支持预算控制的 Gemini 2.5 Flash 可将预算设为 0 关闭思考。

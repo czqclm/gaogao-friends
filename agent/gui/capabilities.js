@@ -73,14 +73,17 @@ export function capabilities(provider, model = '', protocol) {
     return {efforts:[],off:false,kind:'other'}
   }
   if (provider === 'custom') {
-    // Custom Chat has no portable thinking switch. Only opt in for known
-    // model IDs. Aliases and namespaced router IDs use service defaults.
+    // Unknown aliases use service defaults unless the player explicitly
+    // opts into effort parameters for the selected wire protocol.
     if (protocol === 'claude' || protocol === 'gemini') provider = protocol
     else if (protocol === 'responses') provider = 'openai'
     else if (base.startsWith('mimo-')) provider = 'mimo'
     else if (base.startsWith('deepseek-')) provider = 'deepseek'
     else if (base.startsWith('qwen')) provider = 'qwen'
     else provider = 'openai'
+    const detected=capabilities(provider,model,protocol)
+    if (detected.kind!=='unknown') return detected
+    return {...unknown,efforts:standard,off:protocol!=='gemini',control:'generic'}
   }
   if (provider === 'deepseek') {
     if (/^deepseek-(?:flash|v4-(?:pro|flash|flash-vision-exp))$/.test(base)) return supported(['low','high','max'],true,'deepseek')
