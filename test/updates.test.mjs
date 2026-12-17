@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises'
-import { Updater, release, download, assetName } from '../desktop/updates.mjs'
+import { Updater, publishedRelease, release, download, assetName } from '../desktop/updates.mjs'
 import { replaceFile } from '../desktop/install.mjs'
 
 const name=assetName(process.platform,process.arch)
@@ -62,4 +62,20 @@ test('replacement rollback preserves an executable if incoming file disappears',
   await replaceFile(next,target,backup)
   assert.equal(await readFile(target,'utf8'),'upgrade')
   assert.equal(await readFile(backup,'utf8'),'old')
+})
+test('GitHub rate limits use the same repository release with bounded, verified redirects',async()=>{
+  const requests=[]
+  const manifest=url.slice(0,url.lastIndexOf('/')+1)+'update.json'
+  const serve=async(input,opts)=>{
+    assert.equal(opts.redirect,'manual')
+    requests.push(String(input))
+    if (requests.length===1) return new Response(null,{status:403})
+    if (requests.length===2) return Response.redirect(manifest)
+    if (requests.length===3) return Response.redirect('https://release-assets.githubusercontent.com/test')
+    return Response.json(data)
+  }
+  assert.deepEqual(await publishedRelease(serve),data)
+  assert.equal(requests[2],manifest)
+  const blocked=async url=>url.includes('api.github.com')?new Response(null,{status:429}):Response.redirect('https://example.org/update.json')
+  await assert.rejects(publishedRelease(blocked),/来源/)
 })

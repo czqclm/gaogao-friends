@@ -30,4 +30,4 @@ linux:
   target: AppImage
   category: Game
   executableName: gaogao-friends
-  artifactName: Gaogao-Friends-Linux-${arch}.AppImage
+  artifactName: Gaogao-Friends-Linux-x64.AppImage

@@ -70,6 +70,16 @@ jobs:
           done
           test "$(find . -type f | wc -l)" -eq 4
           sha256sum Gaogao-Friends-* > SHA256SUMS
+          python3 - <<'PYTHON'
+          import json, os, pathlib
+          tag=os.environ['GITHUB_REF_NAME']
+          base='https://github.com/'+os.environ['GITHUB_REPOSITORY']+'/releases/download/'+tag+'/'
+          assets=[]
+          for line in pathlib.Path('SHA256SUMS').read_text().splitlines():
+              sha, name=line.split()
+              assets.append(dict(name=name, browser_download_url=base+name, digest='sha256:'+sha, size=pathlib.Path(name).stat().st_size))
+          pathlib.Path('update.json').write_text(json.dumps(dict(tag_name=tag, assets=assets)))
+          PYTHON
           sed "s/@VERSION@/$GITHUB_REF_NAME/g" ../docs/release.md > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "糕糕的AI朋友们 $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" Gaogao-Friends-* SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "糕糕的AI朋友们 $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md" Gaogao-Friends-* SHA256SUMS update.json
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

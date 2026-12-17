@@ -27,15 +27,39 @@ export function release(data, current, name) {
   return {name,url,version,size:a.size,hash:a.digest.slice(7)}
 }
 
-async function fetchAsset(url) {
-  const options = {redirect:'manual',signal:AbortSignal.timeout(15*60*1000)}
-  let res = await fetch(url,options)
+// A shared public IP can exhaust the anonymous GitHub API quota. In that
+// case the release itself has a second copy of the checksums and sizes.
+export async function publishedRelease(request=fetch) {
+  const opts={redirect:'manual',signal:AbortSignal.timeout(16000)}
+  const res=await request(latest,{...opts,headers:{Accept:'application/vnd.github+json','Cache-Control':'no-cache'}})
+  if (res.ok) return res.json()
+  if (![403,429].includes(res.status)) throw Error('GitHub 暂不可用，请稍后重试')
+  const root='https://github.com/'+repo+'/releases/'
+  const pointer=await request(root+'latest/download/update.json',opts)
+  const location=pointer.headers.get('location')
+  const tag=location?.split('/').at(-2)
+  if (!stable.test(tag) || location!==root+'download/'+tag+'/update.json') throw Error('更新清单来源异常')
+  const body=await fetchAsset(location,request,opts)
+  const chunks=[]
+  let size=0
+  for await (const chunk of body) {
+    size+=chunk.length
+    if (size>16384) throw Error('更新清单过大')
+    chunks.push(chunk)
+  }
+  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (data.tag_name!==tag) throw Error('更新清单版本不一致')
+  return data
+}
+async function fetchAsset(url,request=fetch,opts) {
+  const options = opts || {redirect:'manual',signal:AbortSignal.timeout(15*60*1000)}
+  let res = await request(url,options)
   if ([301,302,303,307,308].includes(res.status)) {
     const dest = new URL(res.headers.get('location'))
     if (!['https://release-assets.githubusercontent.com','https://objects.githubusercontent.com'].includes(dest.origin) ||
         dest.username || dest.password) throw Error('下载来源校验失败')
     await res.body?.cancel()
-    res = await fetch(dest,options)
+    res = await request(dest,options)
   }
   if (res.status!==200) throw Error('GitHub 下载失败，请稍后重试')
   return res.body
@@ -68,11 +92,7 @@ export async function download(dir,info,progress,request=fetchAsset) {
   } finally { await rm(tmp,{force:true}) }
 }
 export class Updater {
-  constructor({version,automatic,dir,enabled,install,load=async()=>{
-    const res=await fetch(latest,{redirect:'error',signal:AbortSignal.timeout(16000),headers:{Accept:'application/vnd.github+json'}})
-    if (!res.ok) throw Error('GitHub 暂不可用，请稍后重试')
-    return res.json()
-  },get=download}) {
+  constructor({version,automatic,dir,enabled,install,load=publishedRelease,get=download}) {
     Object.assign(this,{dir,enabled,install,load,get})
     this.state={version,automatic,stage:'idle',percent:0,message:''}
   }
