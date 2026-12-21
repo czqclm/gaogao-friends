@@ -206,7 +206,8 @@ input[type=range]::-webkit-slider-thumb{appearance:none;border-radius:50%;width:
 /* Game table */
 #players{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:16px 0}
 .player{border:1px solid var(--line);border-radius:12px;gap:5px;overflow-wrap:anywhere;padding:8px 6px;font-size:13px}
-.player img{width:45px;height:52px;object-fit:contain}
+.player img{width:45px;height:45px;object-fit:contain}
+img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-gradient(var(--mint),var(--lilac));box-shadow:0 0 0 1px var(--edge)}
 .player.mine{background:var(--wash);border-color:var(--accent)}
 .player.current{box-shadow:inset 0 -3px #f5ac40}
 .player small{font-size:11px}
@@ -231,7 +232,32 @@ input[type=range]::-webkit-slider-thumb{appearance:none;border-radius:50%;width:
 #pickSeat{max-width:52%;padding:5px;font-size:12px}
 .pieces{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;background:var(--back);padding:8px;border-radius:14px;max-height:52vh;overflow:auto}
 .pieces button{position:relative;display:grid;place-items:center;grid-template-rows:auto 1fr;gap:2px;padding:4px 1px 5px;line-height:1.15;border-color:var(--line);font-weight:550}
-.pieces img{display:block;width:100%;height:clamp(48px,7.3vh,68px);object-fit:contain}
+.sprite{display:block;overflow:hidden;width:clamp(48px,7.3vh,68px);aspect-ratio:1}
+.player .sprite{flex:none;width:45px}
+.sprite>img{display:block;width:400%;height:100%;object-fit:fill}
+.sprite.still>img{width:100%;object-fit:contain}
+@media(prefers-reduced-motion:no-preference) {
+  .pieces button:enabled .sprite:not(.still)>img,.player .sprite:not(.still)>img{
+    animation:idle 8s step-end infinite;animation-delay:var(--offset,0s)
+  }
+  :is(.pieces button,.player):nth-child(3n+2){--offset:-2.6s}
+  :is(.pieces button,.player):nth-child(3n){--offset:-5.2s}
+  .pieces button:nth-child(7n+2) .sprite{--offset:-3.8s}
+  .pieces button:nth-child(5n) .sprite{--offset:-6.9s}
+  .pieces button:is(.chosen,:hover,:focus-visible):enabled .sprite:not(.still)>img{
+    animation:cheer 4s step-end infinite
+  }
+}
+@keyframes idle{
+  0%,54%,100%{transform:translateX(0)}
+  51%{transform:translateX(-25%)}
+}
+@keyframes cheer{
+  0%{transform:translateX(-25%)}
+  5%,19%{transform:translateX(-50%)}
+  10%{transform:translateX(-75%)}
+  24%,100%{transform:translateX(0)}
+}
 .pieces button span{white-space:normal;overflow-wrap:anywhere;font-size:12px;max-width:100%}
 .pieces button.chosen,.pieces button.chosen:hover{background:var(--wash);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);color:var(--accent)}
 .pieces button.taken{opacity:1;background:var(--track)}
@@ -283,6 +309,7 @@ input[type=range]::-webkit-slider-thumb{appearance:none;border-radius:50%;width:
 .trade-risk{font-weight:700;color:var(--danger)}
 #manual button.trade-risk{border-color:var(--danger);background:var(--wash);color:var(--danger)}
 #chats small{color:var(--live);font-size:11px}
+#chats img{width:25px;height:25px;vertical-align:middle;margin:1px 7px 1px 1px}
 #summary .focus{background:var(--lilac);color:var(--violet);padding:7px 10px;margin-top:7px;border-radius:8px}
 .journal{padding:17px 20px;margin-top:16px}
 .journal summary{font-size:15px;color:var(--accent);font-weight:600}

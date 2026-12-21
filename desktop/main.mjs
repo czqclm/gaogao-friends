@@ -107,6 +107,15 @@ async function launch() {
   if (smoke) {
     const ok=await window.webContents.executeJavaScript(`(async()=>{
       const view=await window.friends.invoke("view")
+      // Check the packed WebP files with the same decoder used by the UI.
+      for (const [kind,w,h] of [['idle',640,160],['avatar',112,112]]) {
+        await Promise.all(view.pieces.map(async(_,n)=>{
+          const img=new Image()
+          img.src='art/'+kind+'-'+n+'.webp'
+          await img.decode()
+          if (img.naturalWidth!==w || img.naturalHeight!==h) throw Error('Unexpected image dimensions: '+kind+' '+n)
+        }))
+      }
       return view.tabs.length===1 && view.pieces.length>=30 && !!document.getElementById('updates') && !window.require
     })()`)
     console.log('Desktop smoke test:',ok?'OK':'Failed')

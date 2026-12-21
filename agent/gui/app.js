@@ -2,16 +2,10 @@ import { modeTitle, modes } from './rules.js'
 import { capabilities, levels, providers, providerNames, suggestedModels, defaultEndpoints, defaultProtocols,
   protocolNames, normalizeEndpoint, allowsNoKey } from './capabilities.js'
 import { setupUpdates } from './updates.js'
+import { stand, picture, miniature, fallbackImage } from './art.js'
 const $ = id => document.getElementById(id)
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon = name => '<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>'
-const artwork = n => Number.isSafeInteger(n) && n >= 0 ? 'art/piece-'+n+'.webp' : 'icon.png'
-const picture = n => '<img alt="" src="'+artwork(n)+'">'
-function fallbackImage(img) {
-  if (img.closest('#reactions')) img.hidden = true // Keep the text underneath.
-  else if (img.getAttribute('src') !== 'icon.png') img.src = 'icon.png'
-  else img.hidden = true
-}
 document.addEventListener('error', e => { if (e.target instanceof HTMLImageElement) fallbackImage(e.target) }, true)
 for (const img of document.images) if (img.complete && !img.naturalWidth) fallbackImage(img)
 const btn = (op,title,value='',cls='') => '<button type="button" class="'+cls+'" data-op="'+op+'" data-value="'+esc(value)+'">'+esc(title)+'</button>'
@@ -39,7 +33,7 @@ function pieceGrid(selected,room) {
     const label=esc(name+(own?' · 已选':taken?' · '+taken.name+' 已占用':''))
     const badge=own?'<i aria-hidden="true">✓</i>':taken?'<i>'+lock+'</i>':''
     return '<button type="button" data-op="'+(room?'piece':'prefer')+'" data-value="'+i+'" aria-label="'+label+'" title="'+label+
-      '" aria-pressed="'+own+'"'+(own?' class="chosen"':taken?' class="taken" disabled':'')+'>'+picture(i)+'<span>'+esc(name)+'</span>'+badge+'</button>'
+      '" aria-pressed="'+own+'"'+(own?' class="chosen"':taken?' class="taken" disabled':'')+'>'+miniature(i)+'<span>'+esc(name)+'</span>'+badge+'</button>'
   })
   return '<div class="pieces" role="group" aria-label="棋子盒">'+cards.join('')+'</div>'
 }
@@ -479,7 +473,7 @@ function renderUsage() {
 function renderMessage(x) {
   const status = x.modelSeen ? '模型已读' : !state.config.readChat ? '读取关闭' : ''
   const title = x.sticker ? '表情 · ' : x.emote ? '动作 · ' : ''
-  return '<p><b>'+esc(x.mine?'我':x.name)+'</b>　'+esc(title+x.text)+(status?' <small>'+status+'</small>':'')+'</p>'
+  return '<p>'+picture(x.piece)+'<b>'+esc(x.mine?'我':x.name)+'</b>　'+esc(title+x.text)+(status?' <small>'+status+'</small>':'')+'</p>'
 }
 let shownRecord, fetchedRecord
 function renderDecisions() {
@@ -601,7 +595,7 @@ function renderRoom(r) {
   const editable=lobby && r.host && me && r.players.some(p=>p.bot)
   const editing=editable && r.players.find(p=>p.bot && p.seat===editSeat)
   if (!editing) editSeat=0
-  update('players',r.players.map(p=>'<div class="player '+(p.mine?'mine ':'')+(p.current?'current':'')+'">'+picture(p.piece)+
+  update('players',r.players.map(p=>'<div class="player '+(p.mine?'mine ':'')+(p.current?'current':'')+'">'+(lobby?miniature(p.piece):picture(p.piece))+
     '<div><b>'+esc(p.name)+(p.mine?'（我）':'')+'</b><small>'+(p.pieceName && !p.bot?esc(p.pieceName)+' · ':'')+(p.out?'已出局':!p.online?'已离线':lobby?(p.piece<0?'选棋中':p.bot?'人机':'已就绪'):'现金 '+esc(p.cash)+' · 资产 '+esc(p.worth))+'</small></div></div>').join(''))
   let stage = !me ? '<b>当前为观战席</b> '+(lobby ? btn('seat','申请上台') : '本局已开局，只有原参赛账号能继续行动。') : ''
   if (lobby && me) {
@@ -687,7 +681,7 @@ async function refresh(force=false) {
     const a = state.accounts.find(a=>a.id===state.selected)
     $('welcome').textContent = connected ? '你好，'+state.player : '准备好上桌了吗？'
     $('subtitle').textContent = connected && a ? serverName(a)+'　UID '+a.uid : '登录游戏账号，和朋友一起开局。'
-    const mascot = artwork(connected ? a?.avatar ?? 0 : 0)
+    const mascot = stand(connected ? a?.avatar ?? 0 : 0)
     if ($('mascot').dataset.art !== mascot) {
       $('mascot').dataset.art=mascot
       $('mascot').src=mascot

@@ -50,12 +50,12 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0077',iteration:77,version:'V20261221_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0078',iteration:78,version:'V20261222_01_PUBLISH'})
   assert.equal(handbook().size,140)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.rules.length,69)
   assert.equal(catalog.tips.length,61)
-  assert.equal(catalog.updates.length,74)
+  assert.equal(catalog.updates.length,75)
   assert.doesNotMatch(JSON.stringify([catalog.rules,catalog.tips,catalog.book]),/手牌税|道具税|囤牌税|超出 4 张/)
   assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
   assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
@@ -66,6 +66,17 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.equal(stickerLabels(22).hello,'敬礼')
   assert.equal(stickerLabels(0).hello,'问候')
   assert.equal(freePiece(table().c,29),29)
+})
+
+test('piece 16 keeps its preference and stickers and uses its new name in the model view',()=>{
+  const {c,p}=table()
+  assert.equal(freePiece(c,15),15)
+  p.piece=15
+  assert.notEqual(freePiece(c,15),15)
+  assert.equal(pieces[15],'大肥鱼')
+  assert.deepEqual(stickerLabels(15),catalog.stickers)
+  const view=JSON.parse(situation(c,[]))
+  assert.equal(view.玩家[0].棋子,'大肥鱼')
 })
 
 test('opening uses only supplied choices, and expired, paused or unowned seats cannot act',()=>{
