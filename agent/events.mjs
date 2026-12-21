@@ -43,7 +43,6 @@ export function tableEvents(previous, room, board) {
       case 'shop': add(kind,actor,null,a+' 花 '+amount+' 购买'+(item(detail)||'道具'),2,t); break
       case 'stopped': add(kind,actor,target,b+' 被'+a+'的路障拦在'+t,5,t); break
       case 'unbox': add(kind,actor,null,a+' 拆到恶作剧快递，损失 '+amount,5); break
-      case 'handTax': add(kind,actor,null,a+' 缴纳手牌税 '+amount,3); break
       case 'intercept': add(kind,actor,target,a+' 的租金被'+b+'截留 '+amount,5); break
       case 'tax': add(kind,actor,target,a+' 对'+b+'使用征收卡，收取 '+amount,5); break
       case 'steal': case 'copy':
@@ -112,7 +111,7 @@ export function eventReply(event,style,room,self) {
     case 'land': return pair(actor+'到了'+place+'，祝有好运！',actor+'，'+place+'这站的打卡费贵吗？','hello')
     case 'property': case 'upgrade': return pair(actor+'在'+place+'又添家底了！',actor+'，'+place+'能给熟客打折吗？','praise')
     case 'waive': case 'reflect': case 'counter': case 'snow': return pair(actor+'，这手防得漂亮！',actor+'这手防御，让对面白忙活了！','praise')
-    case 'unbox': case 'handTax': return pair(actor+'，稳住，还有机会！',actor+'，这笔意外开销记账了吗？','oops')
+    case 'unbox': return pair(actor+'，稳住，还有机会！',actor+'，这笔意外开销记账了吗？','oops')
     case 'stopped': case 'steal': case 'sendHospital': case 'sendJail': case 'tax': case 'freeze': case 'halve':
       return pair(target+'，稳住，下一轮找回场子！',actor+'这手操作，'+target+'怕是记在小本本上了！','wow')
     default:

@@ -69,6 +69,8 @@ test('action prompt keeps exact numbered choices, prices, tactical information a
   assert.deepEqual(data.玩家.行[2][data.玩家.列.indexOf('手牌')],base.玩家[2].手牌)
   assert.ok(system.includes(config.prompt))
   assert.match(system,/1至28/)
+  assert.match(system,/回合末留牌不收费/)
+  assert.doesNotMatch(system,/手牌税|超4张每张扣80/)
   assert.doesNotMatch(system,/少数派|贪婪宝箱/)
   const ballot=prompt({...base,阶段:'ballot',模式:{title:'破产淘汰'}},28,action)
   assert.match(ballot.system,/少数派/)

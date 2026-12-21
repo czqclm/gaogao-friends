@@ -8,7 +8,7 @@ import {tableEvents} from '../agent/events.mjs'
 import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../agent/choices.mjs'
 import {buyoutsLeft, tradesLeft, rentInfo, tax, preview} from '../agent/headless.mjs'
 import {handbook, Journal, MEMORY_BYTES} from '../agent/journal.mjs'
-import {observeWait} from '../agent/observation.mjs'
+import {observeWait,quickHint,localHint} from '../agent/observation.mjs'
 import {stickerLabels, pieces, freePiece} from '../agent/roster.mjs'
 import {localChoice, play, Pilot} from '../agent/pilot.mjs'
 import {Resident, candidates, hostRequest} from '../agent/resident.mjs'
@@ -50,12 +50,13 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0076',iteration:76,version:'V20261218_11_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0077',iteration:77,version:'V20261221_01_PUBLISH'})
   assert.equal(handbook().size,140)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.rules.length,69)
   assert.equal(catalog.tips.length,61)
-  assert.equal(catalog.updates.length,73)
+  assert.equal(catalog.updates.length,74)
+  assert.doesNotMatch(JSON.stringify([catalog.rules,catalog.tips,catalog.book]),/手牌税|道具税|囤牌税|超出 4 张/)
   assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
   assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
   assert.ok(catalog.updates.every(e=>e.title && e.changes?.length))
@@ -710,13 +711,24 @@ test('specific, urgent tips work without any online call, including when chat is
   await pilot.tick()
   assert.equal(pilot.calls,0)
   assert.match(c.sent[0].text,/乙同学.*磁铁.*转手/)
-  g.phase='shop'
-  g.parcels=[]
-  q.items=['guard','magnet','freeze','guard']
-  pilot.nextScan=pilot.nextAdvice=0
-  await pilot.tick()
-  assert.match(c.sent[1].text,/手牌税/)
-  assert.equal(pilot.calls,0)
+})
+
+test('shop advice and prices stay independent of hand size while upkeep remains visible',()=>{
+  const {c,q,g}=table('shop',1)
+  c.room.config.mode='last'
+  g.round=20
+  g.turnUpkeep=50
+  const empty=observeWait(c,Date.now()-5000)
+  assert.ok(empty.买得起的道具.length)
+  for(const count of [4,5,9]){
+    q.items=Array(count).fill('guard')
+    const view=observeWait(c,Date.now()-5000)
+    assert.deepEqual(view.买得起的道具,empty.买得起的道具)
+    assert.equal(view.本轮生活费,50)
+    assert.doesNotMatch(JSON.stringify(view),/手牌税|道具税|商店提示/)
+    assert.equal(quickHint(view),'')
+    assert.equal(localHint(view),localHint(empty))
+  }
 })
 
 test('advice in flight cannot post after disabling it, switching turns, or pausing',async t=>{

@@ -66,8 +66,6 @@ export function observeWait(c, since) {
   if (g.phase === 'shop') {
     const allowed = new Set(menu.filter(o=>o.cmd.action==='shop').map(o=>o.cmd.item))
     report.买得起的道具 = board.items.filter(it=>allowed.has(it.id)).map(it=>[it.name,shopPrice({room:r,g,p},it)])
-    report.购物后新增手牌税 = (p.items?.length||0)>=4 ? 80 : 0
-    if ((p.items?.length||0)>=4) report.商店提示 = '手里已有四张或更多卡，继续买牌要考虑回合末的手牌税。'
   }
   if (g.phase === 'roll') {
     report.可用道具与目标 = menu.filter(o=>o.cmd.action==='use').slice(0,12).map(o=>o.label)
@@ -112,7 +110,6 @@ export function quickHint(o) {
   if (o.磁铁可选目标席位?.length && o.可提醒) return '快递快到了！可以试试磁铁卡把人吸过来转手，小心被反制。'
   if (o.律师拦截) return '对方律师能拦截收购，先考虑跳过，别白花钱。'
   if (deal?.税额 && o.剩余完整轮数===0) return '收购要交'+deal.税额+'税，最后一轮先算算能不能回本。'
-  if (o.商店提示) return '再买牌可能多交'+o.购物后新增手牌税+'手牌税，先看看这张能不能及时用掉。'
   return ''
 }
 
