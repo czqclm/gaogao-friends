@@ -2,7 +2,7 @@
 // A model can only pick a numbered label from this local list.
 import {
   active, bankPrice, buildPrice, buyoutsLeft, canPlayCard, cost, diceTypes, frozen, inventory,
-  itemName, lawyerReady, ordinary, partner, preview, shopPrice, talents, bailPrice, tax, tradesLeft, upgrades
+  itemName, lawyerReady, ordinary, partner, preview, rollLabel, shopPrice, talents, bailPrice, tax, tradesLeft, upgrades
 } from './headless.mjs'
 import { cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
 
@@ -284,7 +284,7 @@ export function choices(c,{manual=true,trades=true}={}) {
           add('保留 ' + g.rollOffer + ' 点', 'keep', {}, g.rollOffer > 2 ? 2 : 0)
           if (!p.blockReturn) add('重掷一次', 'rethrow', {}, 1)
         } else {
-          add('掷骰', 'roll', {}, 10)
+          add(rollLabel(s), 'roll', {}, 10)
           if (Math.floor(p.walked / 48) > (p.changedLap || 0)) {
             for (const item of Object.keys(diceTypes)) if (item !== (p.die || 'normal')) add('换骰 · ' + dieName(item), 'changeDie', {item})
           }
@@ -295,7 +295,7 @@ export function choices(c,{manual=true,trades=true}={}) {
         for (const value of [0,1]) {
           const n = t.city*2+value, route = g.routes?.[n]
           const stop = preview(s,g.steps,value)
-          add([value ? '挑战' : '机遇',route?.name,route?.detail,'预计到 ' + stop].filter(Boolean).join(' · '),
+          add([g.reverse && '反向',value ? '挑战' : '机遇',route?.name,route?.detail,'预计到 ' + stop].filter(Boolean).join(' · '),
             'path', {value}, n === g.featured ? 5 : 0)
         }
         break

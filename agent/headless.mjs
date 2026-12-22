@@ -123,23 +123,50 @@ export function canRaiseRent({g, p, board}, city) {
   })
 }
 
-// Follow the chosen branch once. A roadblock can still be defended.
-export function preview({board, p, g}, steps, branch) {
-  let pos = p.pos, chosePath = false
-  for (let i = 0; i < steps; i++) {
-    const t = board.tiles[pos]
-    if (!t) return ''
-    if (t.kind === 'fork') {
-      pos = 41 + t.city * 3 - branch
-      chosePath = true
-    } else if (t.kind === 'challenge' || t.kind === 'chance') {
-      pos = t.kind === 'challenge' || board.tiles.length === 52 ? 42 + t.city * 3 : 52 + t.city
-    } else if (t.kind === 'bonus' || pos >= 52) pos = t.city * 10 + 4
-    else pos = (pos + 1) % 40
+// Lay out one 48-space circuit, keeping the current lane if already inside
+// it. The old board has a shared bonus square instead of four supply squares.
+function circuit(board, start, branch) {
+  const track = []
+  for (const [n,tile] of board.tiles.slice(0,40).entries()) {
+    track.push(n)
+    if (tile?.kind !== 'fork') continue
+    const card = 40 + tile.city * 3
+    const supply = board.tiles.length === 52 ? card + 2 : 52 + tile.city
+    const lanes = [[card + 1, supply], [card, card + 2]]
+    const lane = lanes[branch]
+    track.push(...(lane.includes(start) ? lane : lanes.find(row => row.includes(start)) || lane))
+  }
+  return track
+}
+
+export function preview({board, p, g}, steps, branch, reverse = g.phase === 'roll' ? p.reverseArmed : g.reverse) {
+  const track = circuit(board, p.pos, branch)
+  let i = track.indexOf(p.pos), pos = p.pos, decisions = 0
+  if (i < 0) return ''
+  for (let remaining = steps; remaining > 0; remaining--) {
+    if (pos < 40 && pos % 10 === (reverse ? 4 : 3) && ++decisions > 1) {
+      return tileName(board, pos) + '（剩 ' + remaining + ' 步，再选路）'
+    }
+    i = (i + (reverse ? -1 : 1) + track.length) % track.length
+    pos = track[i]
     if (g.blocks?.[pos] && g.blocks[pos].owner !== p.id) return tileName(board, pos) + '（路障）'
-    if (chosePath && board.tiles[pos]?.kind === 'fork' && i + 1 < steps) return tileName(board, pos) + '（再选路）'
   }
   return tileName(board, pos)
+}
+
+function remotePreview(s, value, reverse) {
+  const steps = s.p.blockReturn ? 1 : value
+  const stops = new Set([0,1].map(branch => preview(s, steps, branch, reverse)))
+  const limit = s.p.blockReturn ? ' · 路障反弹限走 1 格' : ''
+  return value + ' 点' + limit + ' · ' + (reverse ? '反向' : '') + '预计 ' + [...stops].join(' / ')
+}
+
+export function rollLabel(s) {
+  const {g,p} = s
+  const roll = p.reverseArmed ? '反向掷骰' : '掷骰'
+  if (p.remoteDice) return roll + ' · 遥控 ' + remotePreview(s,p.remoteDice,p.reverseArmed)
+  return [roll, g.double && '翻倍骰 ×2', p.halve && '步数减半', p.blockReturn && '路障反弹限走 1 格']
+    .filter(Boolean).join(' · ')
 }
 
 export const lawyerReady = p => talentReady(p,'lawyer')
@@ -159,7 +186,7 @@ export function rentInfo(tile,lot,p,g) {
   return {rent:g.news === 'crisis' ? Math.floor(gross * 0.6) : gross, protected:protectedLot}
 }
 
-const movement = new Set(['boots', 'double', 'remote', 'reroll', 'turtle'])
+const movement = new Set(['boots', 'double', 'remote', 'reroll', 'turtle', 'reverse'])
 const negative = new Set(['poor', 'snail', 'tanuki', 'shark'])
 const ownProperty = new Set(['permit', 'doubleRent', 'protect'])
 const rivalProperty = new Set(['downgrade', 'forceAuction', 'seal'])
@@ -177,7 +204,11 @@ function canRally({g, room, p}) {
 
 function available(s, item) {
   const {room, g, p} = s
-  if (movement.has(item) && (g.boost || g.double || fixed(p) || p.rerollArmed)) return false
+  if (movement.has(item)) {
+    if (g.boost || p.slowMoves || p.rerollArmed) return false
+    if (p.reverseArmed && item !== 'double' && item !== 'remote') return false
+    if ((g.double || p.remoteDice) && item !== 'reverse') return false
+  }
   switch (item) {
     // The trade command handles deed offers. The other four are passive.
     case 'deed': case 'counter': case 'reflect': case 'bail': case 'insurance': return false
@@ -266,10 +297,14 @@ function target(s, it, use) {
       }
       break
     }
+    case 'reverse':
+      if (p.remoteDice) return use('搭配遥控骰子 ' + remotePreview(s,p.remoteDice,true))
+      return use(g.double ? '反向掷骰 · 翻倍骰 ×2' : it.desc)
+    case 'double':
+      return use(p.reverseArmed ? '反向掷骰 · 点数翻倍' : it.desc)
     case 'remote':
       for (let value = 1; value <= 6; value++) {
-        const stops = new Set([0, 1].map(branch => preview(s, p.blockReturn ? 1 : value, branch)))
-        use(value + ' 点 · 预计 ' + [...stops].join(' / '), {value})
+        use(remotePreview(s,value,p.reverseArmed), {value})
       }
       break
     case 'block':

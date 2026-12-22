@@ -1,7 +1,7 @@
 import { seatRedactor } from './events.mjs'
 import { pieces } from './roster.mjs'
 import { talents, diceTypes, spirits, rulesFor, rentInfo } from './headless.mjs'
-import { parcels, resultInfo } from './observation.mjs'
+import { parcels, resultInfo, reverseMove } from './observation.mjs'
 import { liveBoard, negotiating, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 import { newPricing } from './trade.mjs'
 import { modeTitle } from './gui/rules.js'
@@ -26,6 +26,7 @@ export function situation(c, menu, social, focus, observation) {
     ...(!passive || observation ? c.journal?.context(observation) : {}),
     我是第几席:seat(p.id), 模式:config, 阶段:g?.phase || 'lobby', 轮次:g?.round,
     空闲观察:observation, 恶作剧快递:parcels(r), 赛后:g?.phase==='over' ? resultInfo(c) : undefined,
+    逆转未来:passive ? undefined : reverseMove(r),
     当前席位:g && g.turn+1, 剩余步数:g?.steps, 快讯:board.news?.find(x => x.id === g?.news)?.detail,
     玩家:r.players.map(o => ({
       席位:seat(o.id), 棋子:pieces[o.piece], 出局:o.out || undefined, 现金:o.cash, 净资产:g?.worth?.[o.id], 位置:board.tiles[o.pos]?.name,

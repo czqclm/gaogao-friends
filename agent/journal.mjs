@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto'
 import { privateDir, writePrivate } from './settings.mjs'
 import { rulesFor, talents, diceTypes } from './headless.mjs'
 import { seatRedactor } from './events.mjs'
+import { reverseMove } from './observation.mjs'
 import { modeTitle } from './gui/rules.js'
 
 export const MEMORY_BYTES = 4096
@@ -23,15 +24,20 @@ function retrieve(c, book, observation) {
   if (observation?.磁铁可选目标席位) keys.push('item:magnet','item:parcel')
   if (g?.defense) keys.push('item:'+g.defense.item)
   if (g?.card) keys.push((g.card.kind==='challenge'?'challenge':'chance')+':'+g.card.id)
+  if (reverseMove(c.room) || g?.phase==='roll' && p.items?.includes('reverse')) keys.push('item:reverse')
   if (g?.phase==='opening') for (const id of p.talents || []) keys.push('talent:'+id)
   if (g?.phase==='roll') for (const id of p.items || []) keys.push('item:'+id)
   if (g?.parcels?.length) keys.push('item:parcel')
   if (g?.news) keys.push('event:'+g.news)
   keys.push('land:'+p.pos, 'talent:'+p.talent,'spirit:'+p.spirit,'die:'+p.die)
   const rows = [...new Set(keys)].map(k=>book.get(k)).filter(Boolean).slice(0,2)
-  const hints = rows.map(e=>compact(e.title+' · '+e.summary+' '+e.details.map(d=>d.text).join(' '),115))
+  const hints = rows.map(e=>{
+    const route = e.key==='item:reverse' && g?.phase==='path' && g.reverse
+    const detail = route ? e.details.find(d=>d.label==='反向选路')?.text : undefined
+    return compact(e.title+' · '+(detail || e.summary+' '+e.details.map(d=>d.text).join(' ')),115)
+  })
   const subject = {buyout:'收购',upgrade:'升级',auction:'拍卖',shop:'商店',path:'岔路',ballot:'宝箱',over:'净资产'}[g?.phase]
-  if (subject) {
+  if (subject && !(g.phase==='path' && g.reverse)) {
     const tip = tips.find(t=>t.title.includes(subject)||t.summary.includes(subject))
     if (tip) hints.push(compact(tip.summary,75))
   }
@@ -161,6 +167,7 @@ export class Journal {
         this.cursor = Math.max(this.cursor,(g.logOffset||0)+(g.log?.length||0))
         this.propertyCursor = Math.max(this.propertyCursor,(g.propertyOffset||0)+(g.propertyLog?.length||0))
         this.write({at:c.now(),rev:r.rev,round:g.round,phase:g.phase,turn:g.turn+1,me:seat(me.id),logs,cues,properties,
+          reverse:reverseMove(r),
           players:r.players.map(p=>[p.piece,p.pos,p.cash,g.worth?.[p.id],p.out]),metrics:m,cursor:this.cursor,propertyCursor:this.propertyCursor})
         this.revision = r.rev
       }

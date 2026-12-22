@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {mkdtempSync, readFileSync, readdirSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {compactState} from '../agent/context.mjs'
 import {Game} from '../agent/game.mjs'
 import {tableEvents} from '../agent/events.mjs'
 import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../agent/choices.mjs'
@@ -50,12 +51,17 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0079',iteration:79,version:'V20261222_02_PUBLISH'})
-  assert.equal(handbook().size,140)
+  assert.deepEqual(catalog.release,{edition:'#0080',iteration:80,version:'V20261223_01_PUBLISH'})
+  assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
-  assert.equal(catalog.rules.length,69)
-  assert.equal(catalog.tips.length,61)
-  assert.equal(catalog.updates.length,76)
+  assert.equal(catalog.updates[0].id,catalog.release.edition)
+  assert.equal(catalog.book.filter(e=>e.kind==='item').length,37)
+  const card=handbook().get('item:reverse')
+  assert.deepEqual([card.title,card.grade,card.price],['逆转未来','圣遗物',300])
+  assert.match(card.summary,/翻倍骰或遥控骰子/)
+  assert.equal(catalog.rules.length,70)
+  assert.equal(catalog.tips.length,62)
+  assert.equal(catalog.updates.length,77)
   assert.doesNotMatch(JSON.stringify([catalog.rules,catalog.tips,catalog.book]),/手牌税|道具税|囤牌税|超出 4 张/)
   assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
   assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
@@ -68,11 +74,51 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.equal(freePiece(table().c,29),29)
 })
 
+test('reverse status follows the active seat through compact decisions, hints and replay',t=>{
+  const {c,p,q,g}=table()
+  const dir=mkdtempSync(join(tmpdir(),'friends-direction-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=c.journal=new Journal(dir,c,()=>{})
+  p.reverseArmed=true
+  p.remoteDice=2
+  c.emit('update')
+  const decision=()=>{
+    const menu=choices(c)
+    return compactState(situation(c,menu),menu.length,{},{}).data
+  }
+  assert.deepEqual(decision().逆转未来,{状态:'下次掷骰反向',遥控点数:2})
+  assert.match(decision().百科.相关规则[0],/逆转未来/)
+  delete p.reverseArmed
+  delete p.remoteDice
+  Object.assign(g,{phase:'path',reverse:true,steps:2})
+  p.pos=4
+  c.room.rev++
+  c.emit('update')
+  assert.deepEqual(decision().逆转未来,{状态:'反向移动',剩余步数:2})
+  assert.match(decision().百科.相关规则[0],/剩 2 步才抽卡/)
+  const observer={status:c.status,room:c.room,user:q,me:q,release:c.release,board:c.board,now:c.now}
+  const report=observeWait(observer,Date.now())
+  assert.deepEqual(report.逆转未来,decision().逆转未来)
+  assert.match(localHint(report),/奖励格.*抽卡格/)
+  g.blocks={42:{owner:q.id}}
+  assert.match(localHint(observeWait(observer,Date.now())),/路障/)
+  delete g.blocks
+  const idle=compactState(situation(observer,[],false,null,report),0,{task:'idle'},{}).data
+  assert.deepEqual(idle.空闲观察.逆转未来,report.逆转未来)
+  Object.assign(g,{phase:'roll',turn:1,steps:0,reverse:false})
+  c.room.rev++
+  c.emit('update')
+  assert.equal(decision().逆转未来,undefined)
+  const rows=readFileSync(journal.file,'utf8').trim().split('\n').map(line=>JSON.parse(line))
+  assert.deepEqual(rows.map(r=>r.reverse?.状态),['下次掷骰反向','反向移动',undefined])
+  assert.doesNotMatch(JSON.stringify([idle,rows]),/wire-id-|同学/)
+})
+
 test('winter pieces are independent, have six reactions and respect occupied seats',()=>{
   const {c,p,q}=table()
   assert.deepEqual(pieces.slice(30),['冬日蕾姆','冬日喜多川海梦'])
   assert.equal(pieces[4],'蕾姆')
-  assert.equal(catalog.updates[0].id,'#0079')
+  assert(catalog.updates.some(row=>row.id==='#0079' && row.title.includes('冬日蕾姆')))
   assert.equal(Object.keys(catalog.stickers).length,6)
   for(const id of [30,31]) {
     assert.equal(freePiece(c,id),id)

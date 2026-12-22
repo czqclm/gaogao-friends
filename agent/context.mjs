@@ -63,6 +63,7 @@ function strategy(input) {
   const extra = input.全桌事件?.findLast(e=>e.事件!==input.本次关注 && !updates.includes(e.事件))
   return {
     百科:knowledge(input.百科), 经验:input.经验, 玩家:players(input.玩家),
+    逆转未来:input.逆转未来,
     恶作剧快递:恶作剧快递?.length ? 恶作剧快递 : undefined, 剩余步数, 快讯,
     地产:地产?.length ? 地产 : undefined, 落点, 议价期间保留主行动, 公开报价, 收到报价, 经营, 防御, 天赋候选, 卡片,
     交易定价:input.交易定价, 交易准备:input.交易准备, 交易准备剩余秒数:input.交易准备剩余秒数,

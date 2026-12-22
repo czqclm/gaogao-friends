@@ -16,6 +16,16 @@ export function parcels(r) {
   }))
 }
 
+// A pending direction belongs to one seat. After rolling it belongs to the
+// current movement, including stops for a path choice or a roadblock.
+export function reverseMove(r) {
+  const g = r.game, p = r.players[g?.turn]
+  if (g?.reverse && g.steps > 0) return {状态:'反向移动',剩余步数:g.steps}
+  if (g?.phase==='roll' && p?.reverseArmed) {
+    return {状态:'下次掷骰反向',翻倍:g.double || undefined,遥控点数:p.remoteDice || undefined}
+  }
+}
+
 export function observeWait(c, since) {
   const r = c.room, g = r?.game
   if (!g || r.paused || g.tradePrepareUntil || negotiating(c) || !phases[g.phase] || ['order','moving','result','chance','over'].includes(g.phase)) return
@@ -39,6 +49,8 @@ export function observeWait(c, since) {
   const tile = board.tiles[p.pos]
   report.行动人席位 = g.turn+1
   report.所在格 = tile.name
+  const reverse = reverseMove(r)
+  if (reverse) report.逆转未来 = reverse
   if (g.turnUpkeep>0) report.本轮生活费=g.turnUpkeep
   report.本轮后续行动人数 = r.players.slice(g.turn+1).filter(o=>!o.out).length
   if (r.config.mode==='rounds') report.剩余完整轮数 = Math.max(0,r.config.rounds-g.round)
@@ -123,6 +135,13 @@ export function localHint(o) {
     if (deal.买后同城地数===3) return '这块能凑齐同城三地，'+cash+'，可以考虑拿下。'
     if (deal.能配对) return '这块能配对，'+cash+'，先看够不够下次付租。'
     return cash+'，先比一下后面的租金再决定。'
+  }
+  if (o.路线与预计落点 && o.逆转未来) {
+    if (o.路线与预计落点.some(label=>label.includes('（路障）'))) return '反向路上有路障，先看预计落点，留意可能提前停下的路线。'
+    const left = o.逆转未来.剩余步数
+    if (left===1) return '反向只剩一步，走机遇路线领道具，走挑战路线领 200 金币。'
+    if (left===2) return '反向还剩两步，先经过奖励格，再停在抽卡格。选你想抽的那条路。'
+    return '反向还有足够步数走出支路，先比较两条路线的收益和路障。'
   }
   if (o.冻结时机?.length===1) return o.冻结时机[0]
   const affordable=o.买得起的道具
