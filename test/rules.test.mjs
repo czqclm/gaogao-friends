@@ -9,7 +9,7 @@ import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../ag
 import {buyoutsLeft, tradesLeft, rentInfo, tax, preview} from '../agent/headless.mjs'
 import {handbook, Journal, MEMORY_BYTES} from '../agent/journal.mjs'
 import {observeWait,quickHint,localHint} from '../agent/observation.mjs'
-import {stickerLabels, pieces, freePiece} from '../agent/roster.mjs'
+import {stickerLabels, pieces, roster, freePiece} from '../agent/roster.mjs'
 import {localChoice, play, Pilot} from '../agent/pilot.mjs'
 import {Resident, candidates, hostRequest} from '../agent/resident.mjs'
 import {defaults} from '../agent/model.mjs'
@@ -50,22 +50,62 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0078',iteration:78,version:'V20261222_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0079',iteration:79,version:'V20261222_02_PUBLISH'})
   assert.equal(handbook().size,140)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.rules.length,69)
   assert.equal(catalog.tips.length,61)
-  assert.equal(catalog.updates.length,75)
+  assert.equal(catalog.updates.length,76)
   assert.doesNotMatch(JSON.stringify([catalog.rules,catalog.tips,catalog.book]),/手牌税|道具税|囤牌税|超出 4 张/)
   assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
   assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
   assert.ok(catalog.updates.every(e=>e.title && e.changes?.length))
   assert.doesNotMatch(JSON.stringify(catalog),/=>|(?:import|export)\s+|<script|\bfunction\s|https?:\/\/|\.m?js\b/i)
   assert.ok(handbook().get('item:deed').details.some(d=>d.text.includes('最初发起人')))
-  assert.equal(pieces.length,30)
+  assert.equal(pieces.length,32)
   assert.equal(stickerLabels(22).hello,'敬礼')
   assert.equal(stickerLabels(0).hello,'问候')
   assert.equal(freePiece(table().c,29),29)
+})
+
+test('winter pieces are independent, have six reactions and respect occupied seats',()=>{
+  const {c,p,q}=table()
+  assert.deepEqual(pieces.slice(30),['冬日蕾姆','冬日喜多川海梦'])
+  assert.equal(pieces[4],'蕾姆')
+  assert.equal(catalog.updates[0].id,'#0079')
+  assert.equal(Object.keys(catalog.stickers).length,6)
+  for(const id of [30,31]) {
+    assert.equal(freePiece(c,id),id)
+    assert.deepEqual(stickerLabels(id),catalog.stickers)
+  }
+  p.piece=30
+  q.piece=31
+  for(const id of [30,31])assert(![30,31].includes(freePiece(c,id)))
+  assert.equal(freePiece(c,4),4)
+  const view=JSON.parse(situation(c,[]))
+  assert.deepEqual(view.玩家.slice(0,2).map(player=>player.棋子),pieces.slice(30))
+})
+
+test('the selected server limits new choices even when a winter piece is preferred',()=>{
+  const {c,q}=table()
+  assert.equal(roster(null).length,32)
+  for(const [iteration,count] of [[63,15],[64,16],[65,30],[77,30],[78,30],[79,32],[80,32]]) {
+    c.release={iteration}
+    assert.equal(roster(c).length,count)
+    assert.equal(freePiece(c,31),count===32?31:3)
+  }
+  for(const [version,count] of [['V20261217_03_PUBLISH',16],['V20261217_04_PUBLISH',30],['V20261222_01_PUBLISH',30],['V20261222_02_PUBLISH',32]]) {
+    c.release={version}
+    assert.equal(roster(c).length,count)
+  }
+  c.release=null
+  for(const [id,count] of [[1,15],[15,16],[16,30],[29,30],[30,32],[31,32]]) {
+    q.piece=id
+    assert.equal(roster(c).length,count)
+  }
+  q.piece=1
+  c.user.avatar=30
+  assert.equal(roster(c).length,32)
 })
 
 test('piece 16 keeps its preference and stickers and uses its new name in the model view',()=>{
