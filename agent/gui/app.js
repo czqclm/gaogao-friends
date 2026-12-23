@@ -636,6 +636,32 @@ function renderTrades(r,me) {
   // A ticking deadline should not collapse an open price history.
   $('offers').querySelectorAll('small span').forEach((el,i)=>el.textContent=trades[i].剩余秒数)
 }
+let estateSeat = 0
+function estateButton(p) {
+  const count = p.estates?.reduce((n,group)=>n+group.plots.length,0)
+  if (!count) return '<small>暂无地产</small>'
+  return '<button type="button" class="link" data-estate-seat="'+p.seat+'" aria-controls="estates" aria-label="查看'+
+    esc(p.name)+'的名下地产，共 '+count+' 块">地产 '+count+' 块</button>'
+}
+
+function renderEstates(r) {
+  const player = r.players.find(p=>p.seat===estateSeat)
+  if (!player?.estates?.length) estateSeat=0
+  $('players').querySelectorAll('[data-estate-seat]').forEach(b=>{
+    b.setAttribute('aria-expanded',String(+b.dataset.estateSeat===estateSeat))
+  })
+  $('estates').hidden=!estateSeat
+  if (!estateSeat) return update('estates','')
+  const cities = player.estates.map(({city,plots,bond})=>{
+    const left = 3-plots.length
+    const status = bond ? '羁绊生效' : left>0 ? '还差 '+left+' 块' : '未生效'
+    return '<div class="estate-city"><div class="row wrap"><b>'+esc(city)+'</b><small>'+plots.length+' 块</small>'+
+      '<span class="'+(bond?'lit':left===1?'near':'')+'">'+status+'</span></div>'+
+      plots.map(t=>'<span>'+esc(t.name)+' <small>'+esc(t.level)+' 级</small></span>').join('')+'</div>'
+  })
+  update('estates','<div class="row wrap"><b>'+esc(player.name)+' · 名下地产</b><small>同城 3 块激活羁绊</small></div>'+
+    '<div class="estate-grid">'+cities.join('')+'</div>')
+}
 function renderRoom(r) {
   const ai = state.agent, me = r.players.find(p=>p.mine), lobby = r.phase==='lobby'
   $('gamePanel').classList.toggle('lobby',lobby)
@@ -644,11 +670,15 @@ function renderRoom(r) {
   $('ruleSettings').hidden=!lobby || !r.host
   $('roomTitle').textContent = (r.private?'私房 ':'房间 ')+r.code
   $('round').textContent = lobby ? r.players.length+'/8 席' : '第 '+r.round+' 轮'
+  $('upkeep').hidden=!r.turnUpkeep
+  $('upkeep').textContent=r.turnUpkeep?'生活费 −'+r.turnUpkeep.toLocaleString('zh-CN'):''
   const editable=lobby && r.host && me && r.players.some(p=>p.bot)
   const editing=editable && r.players.find(p=>p.bot && p.seat===editSeat)
   if (!editing) editSeat=0
   update('players',r.players.map(p=>'<div class="player '+(p.mine?'mine ':'')+(p.current?'current':'')+'">'+(lobby?miniature(p.piece):picture(p.piece))+
-    '<div><b>'+esc(p.name)+(p.mine?'（我）':'')+'</b><small>'+(p.pieceName && !p.bot?esc(p.pieceName)+' · ':'')+(p.out?'已出局':!p.online?'已离线':lobby?(p.piece<0?'选棋中':p.bot?'人机':'已就绪'):'现金 '+esc(p.cash)+' · 资产 '+esc(p.worth))+'</small></div></div>').join(''))
+    '<div><b>'+esc(p.name)+(p.mine?'（我）':'')+'</b><small>'+(p.pieceName && !p.bot?esc(p.pieceName)+' · ':'')+(p.out?'已出局':!p.online?'已离线':lobby?(p.piece<0?'选棋中':p.bot?'人机':'已就绪'):'现金 '+esc(p.cash)+' · 资产 '+esc(p.worth))+'</small>'+
+    (lobby?'':estateButton(p))+'</div></div>').join(''))
+  renderEstates(r)
   let stage = !me ? '<b>当前为观战席</b> '+(lobby ? btn('seat','申请上台') : '本局已开局，只有原参赛账号能继续行动。') : ''
   if (lobby && me) {
     const target=editing || me
@@ -701,6 +731,7 @@ async function refresh(force=false) {
   state = data
   if (!prev || prev.connection==='online' && state.connection==='offline') resetLogin()
   if (prev?.tab!==state.tab || prev?.room?.code!==state.room?.code || prev?.selected!==state.selected || prev?.room?.phase==='lobby' && state.room?.phase!=='lobby') {
+    estateSeat=0
     document.querySelector('.desk').scrollTop=0
   }
   if (prev?.tab!==state.tab) document.querySelector('.settings-body').scrollTop=0
@@ -791,6 +822,11 @@ $('stage').addEventListener('change',e=>{
 document.addEventListener('click', e => {
   const b = e.target.closest('button')
   if (!b || b.disabled || (b.form && b.type === 'submit') || closed && b.id!=='shutdown') return
+  if (b.dataset.estateSeat) {
+    const seat=+b.dataset.estateSeat
+    estateSeat=seat===estateSeat ? 0 : seat
+    return renderEstates(state.room)
+  }
   const {op,value,style} = b.dataset
   if (op==='prefer') return pickPreference(+value)
   if (op==='piece' && b.classList.contains('chosen')) return

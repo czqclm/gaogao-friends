@@ -4,9 +4,27 @@ import { roomConfig } from './gui/rules.js'
 import { Pilot, play } from './pilot.mjs'
 import { choices, publicMenu, situation, deadline, publicTrades, receivedTrade } from './choices.mjs'
 import { decide, listModels, emptyUsage, metered } from './model.mjs'
+import { liveBoard } from './menu.mjs'
 import { Resident } from './resident.mjs'
 import { Journal } from './journal.mjs'
 import { allowsNoKey, normalizeEndpoint, normalizeProtocol } from './gui/capabilities.js'
+
+// Project only the names and levels for the seat panel. Neither raw owner
+// identifiers nor sale information are needed by this UI.
+function estates(board,game,player) {
+  if (!game?.plots || !board?.cities) return []
+  const groups = board.cities.map(({name},city)=>({
+    city:name, plots:[],
+    bond:!player.out && (Array.isArray(player.bonds) ? player.bonds.includes(city) : player.bond===city)
+  }))
+  for (const [id,lot] of Object.entries(game.plots)) {
+    const tile = board.tiles[id]
+    if (lot?.owner===player.id && tile?.kind==='land') {
+      groups[tile.city]?.plots.push({name:tile.name,level:(lot.level ?? 0)+1})
+    }
+  }
+  return groups.filter(group=>group.plots.length)
+}
 
 export class Controller {
   constructor(settings,fleet) {
@@ -63,6 +81,7 @@ export class Controller {
   status(ui = false) {
     const { c, pilot, settings:s } = this
     const r = c?.room, g = r?.game, p = c?.me
+    const board = g && liveBoard(c)
     const status = {
       connection:c?.status || 'offline', selected:this.selected, player:c?.user?.displayName, resident:this.resident.status(),
       agent:{active:!!pilot?.active, paused:!!pilot?.paused, provider:s.config.provider, model:s.config.models[s.config.provider],
@@ -72,11 +91,12 @@ export class Controller {
       room:r && {
         code:r.code, rev:r.rev, config:r.config, private:r.private, host:r.hostId === c.user.id,
         owner:r.ownerId === c.user.id, seated:!!p, piece:p?.piece, paused:r.paused, pauseReason:r.pauseReason,
+        turnUpkeep:g?.phase!=='over' && g?.turnUpkeep>0 ? g.turnUpkeep : undefined,
         phase:g?.phase || 'lobby', round:g?.round, remainingMs:g && !r.paused ? Math.max(0,deadline(g)-c.now()) : null,
         turn:g && r.players[g.turn]?.name, winners:g?.winners?.map(id=>r.players.find(o=>o.id===id)?.name),
         players:r.players.map((o,i) => ({name:o.name,seat:i+1,pieceName:pieces[o.piece], mine:o === p, piece:o.piece, cash:o.cash, worth:g?.worth?.[o.id],
           online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && r.players[g.turn]===o,
-          items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
+          estates:estates(board,g,o), items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
         card:g?.card && [g.card.title,g.card.prompt,g.card.description], history:g?.log?.slice(-12),
         gestures:gestureMenu(c), canGesture:c.canGesture,
         canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c), options:publicMenu(choices(c))

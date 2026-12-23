@@ -245,7 +245,10 @@ export function choices(c,{manual=true,trades=true}={}) {
   const locked = frozen(p)
   const skip = () => add('放弃本次操作', 'skip', {}, 1)
   const dieName = id => (diceTypes[id] || [id]).join(' · ')
-  const retain = r.config.mode === 'last' ? 500 : 180
+  // Use the room's announced charge, including on older hosts. It affects
+  // local preferences only. A player can still choose any affordable move.
+  const upkeep = r.config.mode === 'last' ? g.turnUpkeep || 0 : 0
+  const retain = r.config.mode === 'last' ? 500 + upkeep : 180
   if (g.phase === 'opening') {
     if (!g.opening?.[p.id] || g.opening[p.id].rolls?.length) return []
     for (const [value, id] of (p.talents?.length ? p.talents : ['默认']).entries()) {
@@ -329,7 +332,7 @@ export function choices(c,{manual=true,trades=true}={}) {
         for (const it of board.items) {
           const price = shopPrice(s,it)
           if (!locked && price <= p.cash) add(it.name + ' · ' + price + ' · ' + it.desc, 'shop', {item:it.id},
-            price <= 180 && p.cash-price > 900 && (p.items?.length || 0) < 3 && ['guard','steal','counter'].includes(it.id) ? 2 : 0)
+            price <= 180 && p.cash-price-upkeep > 900 && (p.items?.length || 0) < 3 && ['guard','steal','counter'].includes(it.id) ? 2 : 0)
         }
         skip()
         break

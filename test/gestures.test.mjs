@@ -24,7 +24,7 @@ test('all signatures follow the seating order and only supported servers are off
   }
   c.release={version:catalog.release.version}
   assert.equal(gestureMenu(c).length,4)
-  for (const release of [{iteration:80},{version:catalog.updates[1].version},{version:'unknown'},null]) {
+  for (const release of [{iteration:80},{version:catalog.updates.find(row=>row.id==='#0080').version},{version:'unknown'},null]) {
     c.release=release
     assert.deepEqual(gestureMenu(c).map(o=>o.item),['jump','spin','sway'])
   }

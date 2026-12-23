@@ -77,6 +77,7 @@ export function observeWait(c, since) {
   if (g.phase==='upgrade') report.经营选项 = menu.map(o=>o.label)
   if (g.phase === 'shop') {
     const allowed = new Set(menu.filter(o=>o.cmd.action==='shop').map(o=>o.cmd.item))
+    if (g.turnUpkeep>0) report.预留生活费后现金=p.cash-g.turnUpkeep
     report.买得起的道具 = board.items.filter(it=>allowed.has(it.id)).map(it=>[it.name,shopPrice({room:r,g,p},it)])
   }
   if (g.phase === 'roll') {
@@ -146,7 +147,9 @@ export function localHint(o) {
   if (o.冻结时机?.length===1) return o.冻结时机[0]
   const affordable=o.买得起的道具
   if (affordable?.length) {
-    const guard=affordable.find(([name])=>/免租|反弹|抵挡/.test(name))
+    const budget=o.预留生活费后现金 ?? Infinity
+    if (affordable.every(([,price])=>price>budget)) return '这轮要付 '+o.本轮生活费+' 金币生活费，先别买道具，留住现金。'
+    const guard=affordable.find(([name,price])=>price<=budget && /免租|反弹|抵挡/.test(name))
     if (guard) return '想防一手，可以考虑'+guard[0]+'，价格是'+guard[1]+'。'
   }
   return ''

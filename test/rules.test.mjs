@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0081',iteration:81,version:'V20261223_02_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0083',iteration:83,version:'V20261224_01_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -61,7 +61,11 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.match(card.summary,/翻倍骰或遥控骰子/)
   assert.equal(catalog.rules.length,70)
   assert.equal(catalog.tips.length,62)
-  assert.equal(catalog.updates.length,78)
+  assert.equal(catalog.updates.length,80)
+  assert.equal(catalog.updates[0].important,true)
+  assert.equal(catalog.updates[1].id,'#0082')
+  assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
+  assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
   assert.equal(catalog.signatures[12],'玫瑰谢礼')
   assert(catalog.rules.some(r=>r.title==='等待时的互动' && r.summary.includes('招牌动作')))
@@ -811,6 +815,55 @@ test('specific, urgent tips work without any online call, including when chat is
   await pilot.tick()
   assert.equal(pilot.calls,0)
   assert.match(c.sent[0].text,/乙同学.*磁铁.*转手/)
+})
+
+test('local cash reserves use the announced fee without removing manual choices',t=>{
+  const {c,p,g,q}=table('buy')
+  const dir=mkdtempSync(join(tmpdir(),'friends-upkeep-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=c.journal=new Journal(dir,c,()=>{})
+  c.room.config.mode='last'
+  g.round=32
+  g.turnUpkeep=570
+  c.emit('update')
+  const frame=JSON.parse(readFileSync(journal.file,'utf8').trim())
+  assert.equal(frame.turnUpkeep,570)
+  const action=()=>localChoice(choices(c)).cmd?.action
+  const total=g.quotes[p.pos].price
+  p.cash=total+569
+  assert(choices(c).some(o=>o.cmd?.action==='buy'))
+  assert.equal(action(),'skip')
+  assert.equal(compactState(situation(c,choices(c)),choices(c).length,{},{}).data.本轮生活费,570)
+  p.cash=total+500+570
+  assert.equal(action(),'buy')
+  g.phase='auction'
+  g.auction={tileId:1,sellerId:q.id,price:100}
+  p.cash=680
+  assert.equal(localChoice(choices(c)).cmd,null)
+  g.phase='shop'
+  p.cash=1300
+  assert.equal(action(),'skip')
+  assert(choices(c).some(o=>o.cmd?.action==='shop'))
+  g.turnUpkeep=170
+  assert.equal(action(),'shop')
+  delete g.turnUpkeep
+  g.phase='buy'
+  p.cash=total+500
+  assert.equal(action(),'buy')
+})
+
+test('a legal purchase that would spend the last upkeep money is not recommended',()=>{
+  const {c,q,g}=table('shop',1)
+  c.room.config.mode='last'
+  g.round=32
+  g.turnUpkeep=570
+  q.cash=599
+  const report=observeWait(c,Date.now()-5000)
+  assert(report.买得起的道具.length>0)
+  assert.equal(report.预留生活费后现金,29)
+  assert.match(localHint(report),/570.*先别买/)
+  q.cash=2000
+  assert.match(localHint(observeWait(c,Date.now()-5000)),/免租/)
 })
 
 test('shop advice and prices stay independent of hand size while upkeep remains visible',()=>{
