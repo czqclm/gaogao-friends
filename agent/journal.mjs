@@ -168,6 +168,7 @@ export class Journal {
         this.propertyCursor = Math.max(this.propertyCursor,(g.propertyOffset||0)+(g.propertyLog?.length||0))
         this.write({at:c.now(),rev:r.rev,round:g.round,phase:g.phase,turn:g.turn+1,me:seat(me.id),logs,cues,properties,
           reverse:reverseMove(r),turnUpkeep:g.turnUpkeep || undefined,
+          tradeRetry:me.tradeRetryRound===g.round ? (me.tradeSent===g.round ? 'used' : 'granted') : undefined,
           players:r.players.map(p=>[p.piece,p.pos,p.cash,g.worth?.[p.id],p.out]),metrics:m,cursor:this.cursor,propertyCursor:this.propertyCursor})
         this.revision = r.rev
       }

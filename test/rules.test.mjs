@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0083',iteration:83,version:'V20261224_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0085',iteration:85,version:'V20261224_03_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -61,9 +61,12 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.match(card.summary,/翻倍骰或遥控骰子/)
   assert.equal(catalog.rules.length,70)
   assert.equal(catalog.tips.length,62)
-  assert.equal(catalog.updates.length,80)
+  assert.equal(catalog.updates.length,82)
   assert.equal(catalog.updates[0].important,true)
-  assert.equal(catalog.updates[1].id,'#0082')
+  assert.equal(catalog.updates[1].id,'#0084')
+  assert.equal(catalog.signatures[0],'分你一颗糖')
+  assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
+  assert.match(catalog.updates[0].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -249,6 +252,57 @@ test('business pricing, rent caps and the separate charge schedules',()=>{
   c.room.config.mode='last'
   p.cash=90
   assert.deepEqual(choices(c).map(o=>o.cmd.piece),[2])
+})
+
+test('only the server-confirmed first withdrawal allows a fresh negotiation',async t=>{
+  const {c,p,q,u,g}=table()
+  const dir=mkdtempSync(join(tmpdir(),'friends-retry-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=c.journal=new Journal(dir,c,()=>{})
+  p.items=['guard']
+  const starters=()=>choices(c).filter(o=>o.cmd?.item==='offer' && !o.cmd.nonce)
+  const offer=starters().find(o=>o.cmd.playerId===q.id)
+  const pending={...offer.cmd.extra,from:p.id,to:q.id,initiator:p.id,id:'original',expires:5000}
+  p.tradeSent=g.round
+  g.trades=[pending]
+  c.release={iteration:84}
+  assert.doesNotMatch(choices(c)[0].label,/可再发/)
+  c.release=catalog.release
+  const first=choices(c)[0]
+  assert.match(first.label,/撤回报价.*可再发一次/)
+  await play(c,c.room.rev,first)
+  assert.equal(starters().length,0)
+  assert.equal(c.sent[0].nonce,'original')
+  c.room.rev++
+  g.trades=[]
+  // Rejection, timeout and acceptance keep the send lock.
+  assert.equal(starters().length,0)
+  p.tradeDone=g.round
+  assert.equal(starters().length,0)
+  delete p.tradeDone
+  delete p.tradeSent
+  p.tradeRetryRound=g.round
+  c.emit('update')
+  const retry=starters().find(o=>o.cmd.playerId===u.id)
+  assert.match(retry.label,/再报价.*最后一次/)
+  assert.equal(retry.cmd.nonce,undefined)
+  const info=JSON.parse(situation(c,choices(c))).经营
+  assert(info.本轮已发起)
+  assert.match(info.本回合重报,/再发起一次/)
+  g.trades=[{...pending,id:'second',to:u.id}]
+  p.tradeSent=g.round
+  c.room.rev++
+  c.emit('update')
+  assert.match(choices(c)[0].label,/不能再发/)
+  await assert.rejects(play(c,c.room.rev,first),/局面已变化/)
+  g.trades=[]
+  assert.equal(starters().length,0)
+  assert.equal(JSON.parse(situation(c,choices(c))).经营.本回合重报,'已用完')
+  assert.deepEqual(readFileSync(journal.file,'utf8').trim().split('\n').map(s=>JSON.parse(s).tradeRetry),['granted','used'])
+  g.round++
+  assert.match(starters()[0].label,/公开报价/)
+  g.trades=[{...pending,initiator:q.id}]
+  assert.match(choices(c).find(o=>o.cmd?.item==='cancel').label,/撤回还价/)
 })
 
 test('new offers are bounded by tax, turn, quota and cards, and cannot replace a required action',()=>{

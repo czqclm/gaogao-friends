@@ -121,7 +121,8 @@ function proposal(s,peer,give,ask,deed,previous,quote=price(s,peer,give,ask,deed
     const extra={give:pack(a,cash),ask:pack(b,-cash),deed}
     const args={item:'offer',playerId:peer.id,extra}
     if (previous) args.nonce=previous.id
-    const label=(previous?'还价':'公开报价')+' · 第'+seat+'席'+(deed?' · 换地契约':'')+
+    const action = previous ? '还价' : s.p.tradeRetryRound===s.g.round ? '再报价（最后一次）' : '公开报价'
+    const label=action+' · 第'+seat+'席'+(deed?' · 换地契约':'')+
       ' · 收 '+basket(s.board,extra.ask)+' / 付 '+basket(s.board,extra.give)+' · 税 '+fee+
       ' · 余 '+(s.p.cash-cash-fee)
     candidates.push({cash,label,args,pricing:range ? comparison(fair,cash) : undefined})
@@ -216,7 +217,13 @@ function tradeMenu(s,menu,manual) {
       ' · 税 '+(x.bill?.[incoming?1:0]?.fee ?? '待核对')
     const cancel={item:'cancel',nonce:x.id}
     if (!incoming) {
-      if (manual) add('撤回报价'+label,'trade',cancel,-1,expires)
+      if (manual) {
+        const own = (x.initiator || x.from)===p.id
+        const current = own && s.turn && s.held && p.tradeSent===g.round
+        const note = !current || !s.retrySupported ? '' : p.tradeRetryRound===g.round
+          ? '（本回合不能再发）' : '（本回合可再发一次）'
+        add((own?'撤回报价':'撤回还价')+note+label,'trade',cancel,-1,expires)
+      }
       continue
     }
     add('拒绝交易'+label,'trade',cancel,main?-1:1,expires)
@@ -240,7 +247,7 @@ export function choices(c,{manual=true,trades=true}={}) {
       g.phase === 'over' || now >= deadline(g)) return menu
   const board = liveBoard(c), t = board.tiles[p.pos], x = g.plots?.[p.pos]
   const s = { board, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
-    held:negotiating(c), legacyTrade:c.release?.iteration===72,newPricing:newPricing(c) }
+    held:negotiating(c), retrySupported:c.release?.iteration>=85, legacyTrade:c.release?.iteration===72,newPricing:newPricing(c) }
   const add = (label, action, args = {}, score = 0) => menu.push({ label, score, cmd:action ? { action, ...args } : null })
   const locked = frozen(p)
   const skip = () => add('放弃本次操作', 'skip', {}, 1)
