@@ -6,10 +6,27 @@ export const stickers = Object.freeze(catalog.stickers)
 const special = new Map(Object.entries(catalog.variants).map(([id,labels]) => [Number(id),Object.freeze(labels)]))
 export const stickerLabels = id => special.get(id) || stickers
 
+export const signatures = Object.freeze(catalog.signatures)
+export const gestures = Object.freeze({jump:'跳跃',spin:'旋转',sway:'左右摇',signature:'招牌动作'})
+const iteration = v => v?.iteration ?? (v?.version && Number(catalog.updates.find(e=>e.version===v.version)?.id.slice(1)))
+
+export function gestureLabel(piece,item) {
+  if (item==='signature' && Number.isInteger(piece) && signatures[piece]) return signatures[piece]
+  return Object.hasOwn(gestures,item) ? gestures[item] : ''
+}
+
+export function gestureMenu(c) {
+  const p=c?.me
+  if (!p || !c.room?.game || !Number.isInteger(p.piece) || !pieces[p.piece]) return []
+  const items=['jump','spin','sway']
+  if (iteration(c.release)>=81) items.push('signature')
+  return items.map(item=>({item,label:gestureLabel(p.piece,item)}))
+}
+
 export function roster(c) {
   if (!c) return pieces
   const v=c.release
-  const n=v?.iteration ?? (v?.version && Number(catalog.updates.find(e=>e.version===v.version)?.id.slice(1)))
+  const n=iteration(v)
   if (n>=79) return pieces
   if (n>=65) return pieces.slice(0,30)
   if (n===64) return pieces.slice(0,16)

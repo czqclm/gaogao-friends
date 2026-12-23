@@ -1,5 +1,5 @@
 import { Game, servers, gameURL, parseRoom, login, logout } from './game.mjs'
-import { pieces, roster, stickerLabels, freePiece } from './roster.mjs'
+import { pieces, roster, stickerLabels, freePiece, signatures, gestureMenu } from './roster.mjs'
 import { roomConfig } from './gui/rules.js'
 import { Pilot, play } from './pilot.mjs'
 import { choices, publicMenu, situation, deadline, publicTrades, receivedTrade } from './choices.mjs'
@@ -78,12 +78,13 @@ export class Controller {
           online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && r.players[g.turn]===o,
           items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
         card:g?.card && [g.card.title,g.card.prompt,g.card.description], history:g?.log?.slice(-12),
+        gestures:gestureMenu(c), canGesture:c.canGesture,
         canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c), options:publicMenu(choices(c))
       },
       invites:c ? [...c.invites.values()].filter(m => m.until > Date.now()).map(({code,from,watch}) => ({code,from,watch})) : [],
       events:this.events.slice(-12)
     }
-    if (ui) Object.assign(status, { config:s.config, accounts:s.accounts, saved:s.saved, ephemeral:!!s.secrets.temp, servers, pieces:roster(c), stickers:stickerLabels(p?.piece),
+    if (ui) Object.assign(status, { config:s.config, accounts:s.accounts, saved:s.saved, ephemeral:!!s.secrets.temp, servers, pieces:roster(c), signatures, stickers:stickerLabels(p?.piece),
       records:pilot?.records.map(({context,...entry})=>entry) || [] })
     return status
   }
@@ -285,7 +286,9 @@ export class Controller {
       case 'say': await c.chat({text:a.text}); break
       case 'sticker': await c.chat({sticker:a.sticker}); break
       case 'emote':
-        if (!['spin','jump','sway'].includes(a.item) || !c.me || !r.game || r.players[r.game.turn] === c.me) throw Error('请在等待他人行动时选择棋子动作')
+        if (a.rev!==undefined && a.rev!==r.rev) throw Error('对局已更新，请重新选择动作')
+        if (!gestureMenu(c).some(o=>o.item===a.item)) throw Error('当前棋子或服务器不支持这个动作')
+        if (!c.canGesture) throw Error('请在等待他人行动且冷却结束时选择棋子动作')
         await send('emote',{item:a.item})
         break
       default: throw Error('未知操作')

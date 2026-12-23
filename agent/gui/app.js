@@ -2,7 +2,7 @@ import { modeTitle, modes } from './rules.js'
 import { capabilities, levels, providers, providerNames, suggestedModels, defaultEndpoints, defaultProtocols,
   protocolNames, normalizeEndpoint, allowsNoKey } from './capabilities.js'
 import { setupUpdates } from './updates.js'
-import { stand, picture, miniature, fallbackImage } from './art.js'
+import { fullBody, picture, miniature, pose, fallbackImage } from './art.js'
 const $ = id => document.getElementById(id)
 const esc = value => String(value ?? '').replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon = name => '<svg aria-hidden="true"><use href="#i-'+name+'"/></svg>'
@@ -26,16 +26,30 @@ const appUpdates = setupUpdates(() => state?.tabs.some(t => t.code || t.resident
 const drafts = new Map()
 let editSeat = 0
 const lock = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 7V5a3.5 3.5 0 0 1 7 0v2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="2.5" y="6" width="11" height="9" rx="2" fill="currentColor"/></svg>'
+function demoBody(i) {
+  return pose(i,'signature')+'<span><small>招牌动作 · 仅预览</small><b>'+esc(state.pieces[i])+'　'+esc(state.signatures[i])+'</b></span>'
+}
+function previewPiece(e) {
+  const tile=e.target.closest('.pieces button')
+  const area=tile?.parentElement.previousElementSibling
+  if (!area?.classList.contains('pose-demo') || tile.dataset.value===area.dataset.piece) return
+  area.dataset.piece=tile.dataset.value
+  area.innerHTML=demoBody(Number(tile.dataset.value))
+}
+document.addEventListener('pointerover',previewPiece)
+document.addEventListener('focusin',previewPiece)
 function pieceGrid(selected,room) {
   const cards = state.pieces.map((name,i)=>{
     const taken=room?.players.find(p=>p.piece===i)
     const own=selected===i
-    const label=esc(name+(own?' · 已选':taken?' · '+taken.name+' 已占用':''))
+    const label=esc(name+' · '+state.signatures[i]+(own?' · 已选':taken?' · '+taken.name+' 已占用':''))
     const badge=own?'<i aria-hidden="true">✓</i>':taken?'<i>'+lock+'</i>':''
     return '<button type="button" data-op="'+(room?'piece':'prefer')+'" data-value="'+i+'" aria-label="'+label+'" title="'+label+
       '" aria-pressed="'+own+'"'+(own?' class="chosen"':taken?' class="taken" disabled':'')+'>'+miniature(i)+'<span>'+esc(name)+'</span>'+badge+'</button>'
   })
-  return '<div class="pieces" role="group" aria-label="棋子盒">'+cards.join('')+'</div>'
+  const i=state.pieces[selected]?selected:0
+  const demo='<div class="pose-demo" data-piece="'+i+'">'+demoBody(i)+'</div>'
+  return demo+'<div class="pieces" role="group" aria-label="棋子盒">'+cards.join('')+'</div>'
 }
 function pickPreference(value) {
   $('agentPieces').close()
@@ -470,10 +484,48 @@ function renderUsage() {
   update('usageTotal','<div class="metrics">'+box('本局 tokens',u.total)+box('输入',u.input)+box('输出',u.output)+box('请求次数',u.calls)+'</div>'+
     '<small>输入含缓存 '+amount(u.cached)+(u.cancelled?' · 已取消 '+amount(u.cancelled)+' 次':'')+' · 输出含思考 '+amount(u.reasoning)+(usageNote(u)?' · '+usageNote(u):'')+'</small>')
 }
-function renderMessage(x) {
-  const status = x.modelSeen ? '模型已读' : !state.config.readChat ? '读取关闭' : ''
-  const title = x.sticker ? '表情 · ' : x.emote ? '动作 · ' : ''
-  return '<p>'+picture(x.piece)+'<b>'+esc(x.mine?'我':x.name)+'</b>　'+esc(title+x.text)+(status?' <small>'+status+'</small>':'')+'</p>'
+// Keep existing messages mounted so a new chat or read receipt cannot replay them.
+function renderChats(r) {
+  const feed=$('chats'), scope=JSON.stringify([tab,state.selected,r.code])
+  feed._html=undefined
+  if (feed.dataset.scope!==scope) { feed.dataset.scope=scope; feed.replaceChildren() }
+  const pin=feed.scrollTop+feed.clientHeight>=feed.scrollHeight-20
+  if (!r.chats.length) {
+    if (feed.textContent!=='还没有聊天消息') feed.textContent='还没有聊天消息'
+    return
+  }
+  if (!feed.children.length) feed.replaceChildren()
+  const rows=new Map([...feed.children].map(p=>[Number(p.dataset.seq),p]))
+  const visible=new Set(r.chats.map(m=>m.seq))
+  for (const [seq,p] of rows) if (!visible.has(seq)) p.remove()
+  for (const x of r.chats) {
+    let row=rows.get(x.seq)
+    if (!row) {
+      row=document.createElement('p')
+      row.dataset.seq=x.seq
+      const title=x.sticker?'表情 · ':x.emote?'动作 · ':''
+      const art=x.emote?pose(x.piece,x.emote):picture(x.piece)
+      row.innerHTML=art+'<b>'+esc(x.mine?'我':x.name)+'</b>　'+esc(title+x.text)+' <small></small>'
+      feed.append(row)
+    }
+    row.querySelector('small').textContent=x.modelSeen?'模型已读':!state.config.readChat?'读取关闭':''
+  }
+  if (pin) feed.scrollTop=feed.scrollHeight
+}
+function renderGestures(r) {
+  const items=r.gestures || []
+  if (!items.length || r.phase==='over') return update('gestures','')
+  const me=r.players.find(p=>p.mine)
+  const hint=r.canGesture?'点击发给同桌':r.paused?'游戏已暂停':me?.out?'本局已出局':me?.auto?'托管中':
+    me?.current?'等其他玩家行动时可用':['opening','order','auction','ballot'].includes(r.phase)?'当前阶段暂不可用':'请稍候'
+  const cards=items.map(({item,label})=>{
+    const special=item==='signature', title=esc((special?'招牌动作 · ':'')+label)
+    return '<button type="button" data-op="emote" data-value="'+esc(item)+'" aria-label="'+title+'" title="'+title+'">'+
+      pose(r.piece,item)+'<span>'+esc(label)+'</span></button>'
+  })
+  update('gestures','<div class="row"><b>棋子互动</b><small></small></div><div class="gesture-menu">'+cards.join('')+'</div>')
+  $('gestures').querySelector('small').textContent=hint
+  for (const button of $('gestures').querySelectorAll('button')) button.disabled=!r.canGesture
 }
 let shownRecord, fetchedRecord
 function renderDecisions() {
@@ -629,7 +681,8 @@ function renderRoom(r) {
     r.paused?btn('continue','继续游戏'):btn('pause','暂停全桌'))
   update('manual', ai.active || !r.options.length ? '' : '<div class="row wrap">'+r.options.map(o=>btn('act',o.label,[r.code,r.rev,o.choice].join('/'),o.risk?'trade-risk':'')).join('')+'</div>')
   renderDecisions()
-  update('chats',r.chats.map(renderMessage).join('')||'<small>还没有聊天消息</small>',true)
+  renderChats(r)
+  renderGestures(r)
   update('events',state.events.map(e=>'<p><small>'+time(e.at)+'</small>　'+esc(e.text)+'</p>').join(''),true)
   update('history',(r.history || []).map(x=>'<p>'+esc(x)+'</p>').join(''),true)
   update('reactions',Number.isSafeInteger(r.piece) && r.piece>=0 ? Object.entries(state.stickers).map(([k,v])=>
@@ -681,7 +734,7 @@ async function refresh(force=false) {
     const a = state.accounts.find(a=>a.id===state.selected)
     $('welcome').textContent = connected ? '你好，'+state.player : '准备好上桌了吗？'
     $('subtitle').textContent = connected && a ? serverName(a)+'　UID '+a.uid : '登录游戏账号，和朋友一起开局。'
-    const mascot = stand(connected ? a?.avatar ?? 0 : 0)
+    const mascot = fullBody(connected ? a?.avatar ?? 0 : 0)
     if ($('mascot').dataset.art !== mascot) {
       $('mascot').dataset.art=mascot
       $('mascot').src=mascot
@@ -764,7 +817,8 @@ document.addEventListener('click', e => {
         const [code,rev,choice] = value.split('/')
         return operation(op,{code,rev:+rev,choice:+choice})
       }
-      const args = {switch:{id:value},piece:{piece:+value,code:state.room?.code,rev:state.room?.rev,botSeat:editSeat || undefined},join:{code:value},resume:{code:value},sticker:{sticker:value}}
+      const args = {switch:{id:value},piece:{piece:+value,code:state.room?.code,rev:state.room?.rev,botSeat:editSeat || undefined},join:{code:value},resume:{code:value},sticker:{sticker:value},
+        emote:{item:value,code:state.room?.code,rev:state.room?.rev}}
       return operation(op,args[op] || {})
     }
     switch (b.id) {

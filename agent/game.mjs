@@ -1,4 +1,4 @@
-import { stickers, stickerLabels } from './roster.mjs'
+import { stickers, stickerLabels, gestures, gestureLabel, gestureMenu } from './roster.mjs'
 import { EventEmitter } from 'node:events'
 import { tableEvents } from './events.mjs'
 
@@ -14,8 +14,6 @@ export function gameURL(server='online') {
   return url.href.replace(/\/+$/,'')+'/'
 }
 export { stickers }
-
-const gestures = {jump:'跳跃',spin:'旋转',sway:'左右摇摆'}
 
 export function parseRoom(input, base) {
   let code = String(input || '').trim(), inviteKey
@@ -64,6 +62,7 @@ export class Game extends EventEmitter {
     this.chats = []
     this.table = []
     this.messageNumber = 0
+    this.nextGesture = 0
     this.invites = new Map()
     this.attempt = 0
     this.offset = 0
@@ -153,6 +152,7 @@ export class Game extends EventEmitter {
   }
   clearRoom() {
     this.room = null
+    this.nextGesture = 0
     this.noVoice = null
     this.chats = []
     this.table = []
@@ -186,13 +186,15 @@ export class Game extends EventEmitter {
       this.clearRoom()
       if (m.message) this.emit('notice', m.message)
     } else if (this.room && ((m.type === 'chat' && m.code === this.room.code) ||
-               (m.type === 'emote' && (!m.code || m.code === this.room.code) && Object.hasOwn(gestures,m.item)))) {
+               (m.type === 'emote' && (!m.code || m.code === this.room.code) && typeof m.item==='string' && Object.hasOwn(gestures,m.item)))) {
       const from = [...this.room.players, ...(this.room.spectators || [])].find(p => p.id === m.playerId)
       const emote = m.type === 'emote' ? m.item : undefined
+      if (emote && !this.room.players.includes(from)) return
+      if (emote && m.playerId===this.user.id) this.nextGesture=Date.now()+700
       const chat = { seq:++this.messageNumber, at:m.at || this.now(), name:from?.name || '观众',
         mine:m.playerId === this.user.id, host:m.playerId===this.room.hostId,
-        bot:!!from?.bot || !!this.managed?.(m.playerId), emote, sticker:m.sticker, piece:from?.piece,
-        text:emote ? gestures[emote] : m.sticker ? stickerLabels(from?.piece)[m.sticker] || m.text : m.text }
+        bot:!!from?.bot || !!this.managed?.(m.playerId), emote, sticker:emote ? undefined : m.sticker, piece:from?.piece,
+        text:emote ? gestureLabel(from?.piece,emote) : m.sticker ? stickerLabels(from?.piece)[m.sticker] || m.text : m.text }
       this.chats = [...this.chats.slice(-39), chat]
       this.emit('chat', chat)
     } else if (m.type === 'invitation') {
@@ -224,6 +226,7 @@ export class Game extends EventEmitter {
           if (direct) finish(failure)
         } else if (m.type === (direct || 'hall')) {
           if (['chat','emote'].includes(m.type) && m.playerId !== this.user.id) return
+          if (cmd.type==='emote' && (m.item!==cmd.item || (m.code && m.code!==cmd.code))) return
           finish(failure, m)
         }
       }
@@ -238,6 +241,14 @@ export class Game extends EventEmitter {
         if (!direct) ws.send('{"type":"hall"}')
       } catch { finish(Error('发送失败')) }
     })
+  }
+  get canGesture() {
+    if (this.status!=='online' || this.pending || Date.now()<this.nextGesture) return false
+    const p=this.me, r=this.room, g=r?.game
+    if (!p?.online || p.auto || p.out || p.bot || !g?.phase || r.paused) return false
+    if (!r.players[g.turn] || p===r.players[g.turn] || ['lobby','opening','order','auction','ballot','over'].includes(g.phase)) return false
+    if (g.endsAt>0 && this.now()>=g.endsAt) return false
+    return gestureMenu(this).length>0
   }
   get canSticker() {
     const p = this.me, room = this.room, g = room?.game

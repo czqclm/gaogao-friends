@@ -131,6 +131,7 @@
         <div class="split">
           <div class="panel">
             <h3>房间聊天</h3><div class="scroll" id="chats"></div>
+            <div id="gestures" role="group" aria-label="棋子互动"></div>
             <div id="reactions"></div>
             <form class="row" id="say"><input id="text" class="grow" autocomplete="off" maxlength="160" placeholder="发一条消息…" aria-label="聊天内容" required><button>发送</button></form>
           </div>
@@ -236,7 +237,7 @@
 </dialog>
 <dialog id="agentPieces" aria-labelledby="pickerTitle">
   <div class="row"><h2 id="pickerTitle">首选棋子</h2><span class="spacer"></span><button id="autoPiece" class="link">自动选择</button> <button id="closePieces" aria-label="关闭棋子盒">关闭</button></div>
-  <p>点击设为本标签的入房首选。已被占用时会自动选空闲角色。</p>
+  <p>悬停或用方向键预览招牌动作，点击设为入房首选。如果已被占用，自动挑选空闲棋子。</p>
   <div id="pieceGrid"></div>
 </dialog>
 <dialog id="updateDialog" aria-labelledby="updateTitle">

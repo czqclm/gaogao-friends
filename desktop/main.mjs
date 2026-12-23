@@ -108,7 +108,7 @@ async function launch() {
     const ok=await window.webContents.executeJavaScript(`(async()=>{
       const view=await window.friends.invoke("view")
       // Check the packed WebP files with the same decoder used by the UI.
-      for (const [kind,w,h] of [['idle',640,160],['avatar',112,112],['piece',400,400],['sticker',576,384]]) {
+      for (const [kind,w,h] of [['idle',640,160],['avatar',112,112],['piece',400,400],['sticker',576,384],['gesture',448,560]]) {
         await Promise.all(view.pieces.map(async(_,n)=>{
           const img=new Image()
           img.src='art/'+kind+'-'+n+'.webp'
@@ -116,7 +116,7 @@ async function launch() {
           if (img.naturalWidth!==w || img.naturalHeight!==h) throw Error('Unexpected image dimensions: '+kind+' '+n)
         }))
       }
-      return view.tabs.length===1 && view.pieces.length>=32 && !!document.getElementById('updates') && !window.require
+      return view.tabs.length===1 && view.pieces.length===view.signatures.length && view.pieces.length>=32 && !!document.getElementById('updates') && !window.require
     })()`)
     console.log('Desktop smoke test:',ok?'OK':'Failed')
     return app.exit(ok?0:1)

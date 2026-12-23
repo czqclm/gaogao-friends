@@ -278,6 +278,72 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 .scroll p{margin:0 0 8px}
 .scroll b{color:var(--violet)}
 #events{height:192px}
+/* Each strip is four frames wide. The turn continues onto a second row. */
+.pose{position:relative;display:inline-block;vertical-align:middle;flex:none;width:48px;aspect-ratio:1;overflow:hidden}
+.pose.signature{--frame:translate(-50%,0);--clip:salute;--beat:1.44s}
+.pose.jump{--frame:translate(-50%,-20%);--clip:hop;--beat:.84s}
+.pose.spin{--frame:translate(-25%,-40%);--clip:turn-around;--beat:.94s}
+.pose.sway{--frame:translate(0,-80%);--clip:rock;--beat:1.1s}
+.pose>img,#chats .pose>img{position:absolute;inset:0;width:400%;height:500%;max-width:none;margin:0;display:block;transform:var(--frame)}
+.pose.still>img,#chats .pose.still>img{width:100%;height:100%;object-fit:contain;transform:none}
+.pose-demo{position:relative;isolation:isolate;display:flex;align-items:center;gap:13px;padding:3px 18px;margin:0 0 10px;border-radius:13px;
+  background:linear-gradient(120deg,var(--lilac),var(--wash));overflow:hidden}
+.pose-demo:before{content:"";position:absolute;bottom:9px;left:27px;width:70px;height:11px;border-radius:50%;background:var(--violet);opacity:.16;z-index:-1}
+.pose-demo .pose{width:88px}
+.pose-demo small,.pose-demo b{display:block}
+.pose-demo small{color:var(--violet);font-weight:600}
+.pose-demo b{font-size:16px;margin-top:4px;overflow-wrap:anywhere}
+#gestures:not(:empty){border-top:1px solid var(--line);padding:9px 0 12px;font-size:12px}
+#gestures .row{gap:2px 8px;flex-wrap:wrap;justify-content:space-between}
+.gesture-menu{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:5px;margin-top:7px}
+.gesture-menu button{padding:2px 0 6px;display:flex;flex-direction:column;gap:0;line-height:1.25;font-size:12px;white-space:normal;overflow-wrap:anywhere}
+.gesture-menu button[data-value=signature]{background:var(--lilac);border-color:transparent;color:var(--violet)}
+.gesture-menu button[data-value=signature]:hover:enabled{border-color:currentColor}
+.gesture-menu button:disabled{opacity:.62}
+#chats .pose{margin-right:6px;width:48px;background:var(--lilac);border-radius:10px}
+#chats{height:174px}
+#chats:not(:has(>p)){color:var(--muted)}
+@media(prefers-reduced-motion:no-preference) {
+  .pose-demo .pose:not(.still)>img,#chats .pose:not(.still)>img,
+  .gesture-menu button:is(:hover,:focus-visible):enabled .pose:not(.still)>img{
+    animation:var(--clip) var(--beat) step-end both
+  }
+  .pose-demo .pose:not(.still)>img{animation-iteration-count:infinite;animation-duration:2.2s}
+  #chats .pose.jump:not(.still),.gesture-menu button:is(:hover,:focus-visible):enabled .pose.jump:not(.still){animation:lift .84s ease-in-out}
+}
+@keyframes salute{
+  0%{transform:translate(0,0)}
+  22%{transform:translate(-25%,0)}
+  44%{transform:translate(-50%,0)}
+  71%,100%{transform:translate(-75%,0)}
+}
+@keyframes hop{
+  0%{transform:translate(0,-20%)}
+  18%{transform:translate(-25%,-20%)}
+  36%{transform:translate(-50%,-20%)}
+  76%,100%{transform:translate(-75%,-20%)}
+}
+@keyframes lift{
+  0%,100%{translate:0 0}
+  14%,79%{translate:0 1px}
+  45%{translate:0 -6px}
+}
+@keyframes turn-around{
+  0%,100%{transform:translate(0,-40%)}
+  12%{transform:translate(-25%,-40%)}
+  25%{transform:translate(-50%,-40%)}
+  37%{transform:translate(-75%,-40%)}
+  50%{transform:translate(0,-60%)}
+  62%{transform:translate(-25%,-60%)}
+  75%{transform:translate(-50%,-60%)}
+  87%{transform:translate(-75%,-60%)}
+}
+@keyframes rock{
+  0%,42%{transform:translate(0,-80%)}
+  21%,60%{transform:translate(-25%,-80%)}
+  75%{transform:translate(-50%,-80%)}
+  90%,100%{transform:translate(-75%,-80%)}
+}
 #reactions{display:flex;margin-bottom:10px;gap:4px}
 #reactions button{position:relative;overflow:hidden;flex:1;max-width:48px;aspect-ratio:1;border:0;padding:0;background-color:var(--field);font-size:11px}
 #reactions img{position:absolute;top:0;left:0;width:300%;height:200%;background-color:var(--field)}
@@ -321,7 +387,9 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 dialog{width:min(410px,92vw);max-height:92vh;border:1px solid var(--line);border-radius:19px;box-shadow:0 16px 70px #15152538;background:var(--paper);color:var(--ink);padding:24px}
 dialog::backdrop{background:rgb(20 18 35/.43);backdrop-filter:blur(3px)}
 #agentPieces{width:min(640px,95vw)}
-#agentPieces .pieces{max-height:68vh}
+#agentPieces{--grid-space:min(63vh,calc(92vh - 256px))}
+#agentPieces .pieces{max-height:var(--grid-space);min-height:120px}
+#agentPieces .sprite{width:clamp(46px,calc((var(--grid-space) - 220px) / 6),68px)}
 #agentPieces p{font-size:13px;color:var(--muted);margin:6px 0 16px}
 #agentPieces button#closePieces{font-size:13px;padding:5px 10px}
 #ruleForm,#ruleForm label{display:grid;gap:10px}

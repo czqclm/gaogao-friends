@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0080',iteration:80,version:'V20261223_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0081',iteration:81,version:'V20261223_02_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -61,7 +61,10 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.match(card.summary,/翻倍骰或遥控骰子/)
   assert.equal(catalog.rules.length,70)
   assert.equal(catalog.tips.length,62)
-  assert.equal(catalog.updates.length,77)
+  assert.equal(catalog.updates.length,78)
+  assert.equal(catalog.signatures.length,32)
+  assert.equal(catalog.signatures[12],'玫瑰谢礼')
+  assert(catalog.rules.some(r=>r.title==='等待时的互动' && r.summary.includes('招牌动作')))
   assert.doesNotMatch(JSON.stringify([catalog.rules,catalog.tips,catalog.book]),/手牌税|道具税|囤牌税|超出 4 张/)
   assert(catalog.rules.some(r=>r.title==='交易定价' && r.summary.includes('130%')))
   assert(catalog.rules.some(r=>r.title==='价格风险' && r.summary.includes('20%')))
