@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0085',iteration:85,version:'V20261224_03_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0086',iteration:86,version:'V20261224_04_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -59,14 +59,18 @@ test('bundled public catalogue is data only, with unique keys and public announc
   const card=handbook().get('item:reverse')
   assert.deepEqual([card.title,card.grade,card.price],['逆转未来','圣遗物',300])
   assert.match(card.summary,/翻倍骰或遥控骰子/)
-  assert.equal(catalog.rules.length,70)
+  const gift=handbook().get('item:gift')
+  assert.equal(gift.price,150)
+  assert.match(gift.summary,/180～500.*金额越高.*概率越低/)
+  assert.equal(catalog.rules.length,71)
   assert.equal(catalog.tips.length,62)
-  assert.equal(catalog.updates.length,82)
+  assert.equal(catalog.updates.length,83)
   assert.equal(catalog.updates[0].important,true)
-  assert.equal(catalog.updates[1].id,'#0084')
+  assert.equal(catalog.updates[1].id,'#0085')
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[0].title,/主动撤回/)
+  assert.match(catalog.updates[0].title,/全部道具.*交易.*福袋/)
+  assert.match(catalog.updates[1].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -320,7 +324,10 @@ test('new offers are bounded by tax, turn, quota and cards, and cannot replace a
   assert.equal(swap.cmd.extra.give.plot,1)
   assert.equal(swap.cmd.extra.ask.plot,2)
   assert.equal(swap.cmd.extra.give.cash,g.quotes[2].price-g.quotes[1].price)
-  assert(!offers.some(o=>o.cmd.extra.give.item==='deed'))
+  assert(!swap.cmd.extra.give.item && !swap.cmd.extra.ask.item)
+  const sale=offers.find(o=>o.cmd.extra.give.item==='deed')
+  assert.equal(sale.cmd.extra.deed,false)
+  assert.equal(sale.cmd.extra.ask.cash,280)
   p.tradeSent=g.round
   assert(!choices(c).some(o=>o.cmd.item==='offer'))
   p.tradeSent=0
@@ -332,6 +339,74 @@ test('new offers are bounded by tax, turn, quota and cards, and cannot replace a
   p.tradesUsed=0
   g.endsAt=c.now()+30000
   assert(!choices(c).some(o=>o.cmd.item==='offer'))
+})
+
+test('all distinct cards can be bought and sold manually, with bounded model choices',()=>{
+  const {c,p,q}=table('buy')
+  const ids=c.board.items.map(it=>it.id).sort()
+  p.items=q.items=['gift',...ids,'forceAuction']
+  const deals=manual=>choices(c,{manual}).filter(o=>o.cmd?.item==='offer' && o.cmd.playerId===q.id).map(o=>o.cmd.extra)
+  const manual=deals(true), auto=deals(false)
+  for (const side of ['give','ask']) {
+    const cards=offers=>offers.map(x=>x[side].item).filter(Boolean).sort()
+    assert.deepEqual(cards(manual),ids)
+    const count=cards(auto).length
+    assert(count>0 && count<=3)
+  }
+  assert.equal(manual.find(x=>x.ask.item==='forceAuction').give.cash,585)
+  assert.equal(manual.find(x=>x.give.item==='forceAuction').ask.cash,315)
+  c.release={version:catalog.release.version}
+  assert.equal(deals(true).find(x=>x.ask.item==='forceAuction').give.cash,585)
+  p.items=q.items=['forceAuction','deed','gift']
+  c.release={iteration:85}
+  assert.deepEqual(deals(true).map(x=>x.ask.item || x.give.item),['gift','gift'])
+})
+
+test('forced auction card offers allow acceptance and countering only while the seller owns the card',()=>{
+  const {c,p,q,g}=table('roll',1)
+  p.items=['forceAuction']
+  g.trades=[{id:'buy-card',from:q.id,to:p.id,initiator:q.id,expires:5000,
+    give:{cash:585},ask:{item:'forceAuction'},bill:[{fee:0,value:585},{fee:0,value:585}]}]
+  const menu=choices(c)
+  assert(menu.some(o=>o.cmd.item==='accept' && o.cmd.nonce==='buy-card'))
+  assert(menu.some(o=>o.cmd.item==='offer' && o.cmd.nonce==='buy-card' &&
+    o.cmd.extra.give.item==='forceAuction' && o.cmd.extra.ask.cash===595))
+  assert.equal(localChoice(menu).cmd.item,'cancel')
+  c.release={iteration:85}
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+  c.release=catalog.release
+  p.items=[]
+  assert.deepEqual(choices(c).map(o=>o.cmd.item),['cancel'])
+})
+
+test('trade options and gift tips follow the connected server',t=>{
+  const {c,p}=table()
+  const dir=mkdtempSync(join(tmpdir(),'friends-gift-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=new Journal(dir,c,()=>{})
+  p.items=['gift','deed']
+  const rules=()=>journal.context().百科
+  const options=()=>{
+    const menu=choices(c,{manual:false})
+    return compactState(situation(c,menu),menu.length,{},{}).data
+  }
+  assert.match(options().可交易道具,/全部手牌/)
+  assert.match(rules().相关规则[0],/180～500/)
+  c.board.items.find(it=>it.id==='gift').desc='打开福袋，获得 180 现金'
+  for(const release of [{iteration:85},{version:'unrecognized'},undefined]) {
+    c.release=release
+    assert.match(options().可交易道具,/仅普通道具/)
+    assert.match(rules().相关规则[0],/180 现金/)
+    assert.doesNotMatch(JSON.stringify(rules()),/180～500|全部道具都能交易|契约本身也能直接买卖/)
+  }
+})
+
+test('gift events show the credited amount from the server',()=>{
+  const {c,p,g}=table()
+  const before=structuredClone(c.room)
+  c.room.rev++
+  g.cues=[{kind:'gift',actor:p.id,amount:417}]
+  assert.match(tableEvents(before,c.room,c.board).find(e=>e.kind==='gift').text,/福袋.*417/)
 })
 
 function negotiation() {

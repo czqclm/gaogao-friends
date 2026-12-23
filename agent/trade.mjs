@@ -1,5 +1,8 @@
+import { iteration } from './roster.mjs'
+
 // Use the connected server's rules, including when switching to an older host.
-export const newPricing = c => c.release?.iteration >= 76
+export const newPricing = c => iteration(c.release) >= 76
+export const allCardsTradable = c => iteration(c.release) >= 86
 
 // The original seller/buyer roles survive every change of speaker.
 export function cardValue(price, owner, initiator) {

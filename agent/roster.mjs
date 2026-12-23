@@ -8,7 +8,11 @@ export const stickerLabels = id => special.get(id) || stickers
 
 export const signatures = Object.freeze(catalog.signatures)
 export const gestures = Object.freeze({jump:'跳跃',spin:'旋转',sway:'左右摇',signature:'招牌动作'})
-const iteration = v => v?.iteration ?? (v?.version && Number(catalog.updates.find(e=>e.version===v.version)?.id.slice(1)))
+export function iteration(v) {
+  if (Number.isInteger(v?.iteration)) return v.iteration
+  const known=v?.version && catalog.updates.find(e=>e.version===v.version)
+  return known ? Number(known.id.slice(1)) : undefined
+}
 
 export function gestureLabel(piece,item) {
   if (item==='signature' && Number.isInteger(piece) && signatures[piece]) return signatures[piece]

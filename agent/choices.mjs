@@ -3,7 +3,7 @@ import { pieces } from './roster.mjs'
 import { talents, diceTypes, spirits, rulesFor, rentInfo } from './headless.mjs'
 import { parcels, resultInfo, reverseMove } from './observation.mjs'
 import { liveBoard, negotiating, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
-import { newPricing } from './trade.mjs'
+import { allCardsTradable, newPricing } from './trade.mjs'
 import { modeTitle } from './gui/rules.js'
 export { choices, deadline, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 
@@ -16,6 +16,7 @@ export function situation(c, menu, social, focus, observation) {
   const actor = observation?.行动人席位 ? r.players[g.turn] : p
   const t = board.tiles[actor.pos]
   const passive = !menu.length && (observation || focus)
+  const trading = menu.some(o=>o.cmd?.action==='trade')
   // A room retains its inactive settings too. In elimination mode the
   // unused rounds=25 value must not look like a second end condition.
   const {mode,minutes,rounds,seconds} = r.config
@@ -41,7 +42,9 @@ export function situation(c, menu, social, focus, observation) {
     本轮生活费:g?.turnUpkeep || undefined,
     交易准备剩余秒数:g?.tradePrepareUntil ? Math.max(0,Math.ceil((g.tradePrepareUntil-(r.paused?r.pausedAt:c.now()))/1000)) : undefined,
     议价期间保留主行动:negotiating(c) || undefined,
-    交易定价:menu.some(o=>o.cmd?.action==='trade') ? (newPricing(c)
+    可交易道具:trading ? (allCardsTradable(c)
+      ? '全部手牌均可买卖，每方至多一张。买卖换地契约不启动换地。' : '仅普通道具') : undefined,
+    交易定价:trading ? (newPricing(c)
       ? '按最初发起人卖出道具标价的70%、买入130%，还价不变。地产按市价，低估值方补差，等值不补。可报建议补差的50%～150%，偏离超过20%有风险，另算税费。'
       : '旧版按道具标价的一半估值，成交价差最多为较低估值的20%，且不超过100。') : undefined,
     公开报价:passive || !g?.trades?.length ? undefined : publicTrades(c,{history:false}),

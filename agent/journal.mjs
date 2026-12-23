@@ -6,6 +6,7 @@ import { rulesFor, talents, diceTypes } from './headless.mjs'
 import { seatRedactor } from './events.mjs'
 import { reverseMove } from './observation.mjs'
 import { modeTitle } from './gui/rules.js'
+import { iteration } from './roster.mjs'
 
 export const MEMORY_BYTES = 4096
 const compact = (s,length) => [...String(s)].slice(0,length).join('')
@@ -19,6 +20,7 @@ export function handbook(board,c) {
 
 function retrieve(c, book, observation) {
   const {updates,release:latest,tips,rules} = rulesFor(c)
+  const server=iteration(c.release) ?? 0
   const g = c.room.game, p = c.room.players[observation?.行动人席位-1] || c.me
   const keys = []
   if (observation?.磁铁可选目标席位) keys.push('item:magnet','item:parcel')
@@ -32,6 +34,10 @@ function retrieve(c, book, observation) {
   keys.push('land:'+p.pos, 'talent:'+p.talent,'spirit:'+p.spirit,'die:'+p.die)
   const rows = [...new Set(keys)].map(k=>book.get(k)).filter(Boolean).slice(0,2)
   const hints = rows.map(e=>{
+    if (server<86 && e.kind==='item' && ['gift','deed','forceAuction'].includes(e.id)) {
+      const desc=c.board.items.find(it=>it.id===e.id)?.desc
+      return compact(e.title+(desc?' · '+desc:''),115)
+    }
     const route = e.key==='item:reverse' && g?.phase==='path' && g.reverse
     const detail = route ? e.details.find(d=>d.label==='反向选路')?.text : undefined
     return compact(e.title+' · '+(detail || e.summary+' '+e.details.map(d=>d.text).join(' ')),115)
@@ -46,8 +52,9 @@ function retrieve(c, book, observation) {
     if (trade) hints.push(compact(trade.summary,135))
   }
   const terms = [...rows.map(e=>e.title),subject].filter(Boolean)
-  const update = updates.find(e=>terms.some(k=>e.title.includes(k)))
-  return {资料版本:latest.edition, 最新公告:updates[0].title,
+  const available=server>=latest.iteration ? updates : updates.filter(e=>Number(e.id.slice(1))<=server)
+  const update = available.find(e=>terms.some(k=>e.title.includes(k)))
+  return {资料版本:latest.edition, 最新公告:available[0]?.title,
     相关更新:update ? compact(update.id+' '+update.title+' '+update.changes[0],95) : undefined,
     相关规则:hints}
 }

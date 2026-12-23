@@ -40,6 +40,7 @@ export function tableEvents(previous, room, board) {
       case 'waive': add(kind,actor,target,a+' 在'+t+'免去应付给'+b+'的租金 '+amount,4,t); break
       case 'property': add(kind,actor,target,a+' 花 '+amount+(target?' 从'+b+'手中买下':' 买入')+t,3,t); break
       case 'upgrade': add(kind,actor,null,a+' 把'+t+'升到 '+amount+' 级',3,t); break
+      case 'gift': add(kind,actor,null,a+' 打开福袋'+(amount>0?'，获得 '+amount+' 金币':''),2); break
       case 'shop': add(kind,actor,null,a+' 花 '+amount+' 购买'+(item(detail)||'道具'),2,t); break
       case 'stopped': add(kind,actor,target,b+' 被'+a+'的路障拦在'+t,5,t); break
       case 'unbox': add(kind,actor,null,a+' 拆到恶作剧快递，损失 '+amount,5); break

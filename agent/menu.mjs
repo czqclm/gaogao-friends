@@ -4,7 +4,8 @@ import {
   active, bankPrice, buildPrice, buyoutsLeft, canPlayCard, cost, diceTypes, frozen, inventory,
   itemName, lawyerReady, ordinary, partner, preview, rollLabel, shopPrice, talents, bailPrice, tax, tradesLeft, upgrades
 } from './headless.mjs'
-import { cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
+import { allCardsTradable, cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
+import { iteration } from './roster.mjs'
 
 export const liveBoard = c => c.room.game?.gradedLand === false && c.legacyBoard ? c.legacyBoard : c.board
 export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity, g?.tradePrepareUntil || Infinity)
@@ -71,7 +72,7 @@ function asset(s,p,bag,deed,initiator) {
   if (deed && (!plot || item)) return
   if (plot && !transferable(s,p,plot)) return
   const card=item && s.board.items.find(it=>it.id===item)
-  if (item && (!ordinary(item) || !p.items?.includes(item) || !card)) return
+  if (item && (!card || !p.items?.includes(item) || (!s.allCards && !ordinary(item)))) return
   const market=plot ? s.g.quotes[plot].price : 0
   const amount=card?.price || 0
   const value=market+(s.newPricing ? cardValue(amount,p.id,initiator) : Math.floor(amount/2))
@@ -148,11 +149,11 @@ function proposal(s,peer,give,ask,deed,previous,quote=price(s,peer,give,ask,deed
 
 function holdings(s,p) {
   const plots=Object.keys(s.g.plots || {}).map(Number).filter(n=>transferable(s,p,n))
-  const items=[...new Set(p.items || [])].filter(ordinary)
+  const items=[...new Set(p.items || [])]
   return {plots,items}
 }
 
-function starters(s,add) {
+function starters(s,add,manual) {
   const {room,g,p}=s
   if (!s.turn || g.visit || p.tradeSent===g.round || !tradesLeft(g,p)) return
   const mine=holdings(s,p)
@@ -162,8 +163,7 @@ function starters(s,add) {
     const {plots,items}=holdings(s,peer)
     const paired=n=>Number(g.plots[partner(s.board.tiles[n])]?.owner===p.id)
     plots.sort((a,b)=>paired(b)-paired(a) || g.quotes[a].price-g.quotes[b].price)
-    // Bound each category to one usable example per seat. Include a cash
-    // purchase, a swap, and a card deal without generating a cartesian menu.
+    // Keep property and contract examples separate from single-card sales.
     const offer=(give,ask,contract=false)=>{
       const [option]=proposal(s,peer,give,ask,contract)
       if (option) add(option.label,'trade',option.args,-1,undefined,option.pricing)
@@ -173,8 +173,20 @@ function starters(s,add) {
     if (plots.length && mine.plots.length) {
       plots.some(plot=>mine.plots.some(own=>offer({plot:own},{plot},!!deed)))
     }
-    const buying=items.some(item=>offer({},{item}))
-    if (!buying || s.newPricing) mine.items.some(item=>offer({item},{}))
+    // Manual play can pick any held card on current servers. Bound model
+    // prompts per seat and direction, counting only affordable proposals.
+    const limit=s.allCards ? (manual ? Infinity : 3) : 1
+    function cards(ids,buy) {
+      let count=0
+      for (const item of ids) {
+        if (!item) continue
+        const added=buy ? offer({},{item}) : offer({item},{})
+        if (added && ++count===limit) break
+      }
+      return count
+    }
+    const buying=cards(items,true)
+    if (!buying || s.newPricing) cards(mine.items,false)
   }
 }
 
@@ -184,7 +196,7 @@ const dealPhases=new Set(['roll','path','buy','buyout','upgrade','shop'])
 // Expiry on our local clock must not repurpose a stale action button.
 export function negotiating(c) {
   const r=c.room, g=r?.game
-  if (c.release?.iteration<73 || !g || g.rollOffer || g.visit || !dealPhases.has(g.phase)) return false
+  if (iteration(c.release)<73 || !g || g.rollOffer || g.visit || !dealPhases.has(g.phase)) return false
   const current=r.players[g.turn]?.id
   return !!current && !!g.trades?.some(bid=>(bid.initiator || bid.from)===current)
 }
@@ -200,7 +212,7 @@ function tradeMenu(s,menu,manual) {
     if (pricing) label+=' · 建议补差 '+pricing.建议补差+(pricing.价格风险?' · '+pricing.价格风险:'')
     menu.push({label,cmd:{action,...args},score,expires,pricing,risk:!!pricing?.价格风险})
   }
-  if (open && !s.held && (manual || main)) starters(s,add)
+  if (open && !s.held && (manual || main)) starters(s,add,manual)
   // Keep slots stable within a revision, even when a timer expires before
   // the next snapshot. A later offer may never inherit an expired button.
   if (now>=cutoff) return
@@ -246,8 +258,10 @@ export function choices(c,{manual=true,trades=true}={}) {
   if (c.status !== 'online' || !p?.online || p.bot || p.auto || p.out || (c.user?.id && c.user.id!==p.id) || !r?.players.some(o=>o.id===p.id) || r.paused || !g ||
       g.phase === 'over' || now >= deadline(g)) return menu
   const board = liveBoard(c), t = board.tiles[p.pos], x = g.plots?.[p.pos]
+  const version=iteration(c.release)
   const s = { board, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
-    held:negotiating(c), retrySupported:c.release?.iteration>=85, legacyTrade:c.release?.iteration===72,newPricing:newPricing(c) }
+    held:negotiating(c), retrySupported:version>=85, legacyTrade:version===72,
+    newPricing:newPricing(c), allCards:allCardsTradable(c) }
   const add = (label, action, args = {}, score = 0) => menu.push({ label, score, cmd:action ? { action, ...args } : null })
   const locked = frozen(p)
   const skip = () => add('放弃本次操作', 'skip', {}, 1)
@@ -363,6 +377,6 @@ export function choices(c,{manual=true,trades=true}={}) {
         if (g.card?.playerId === p.id) add('确认结算', 'ack')
     }
   }
-  if (trades && (c.release?.iteration ?? 72)>=72) tradeMenu(s,menu,manual)
+  if (trades && (version ?? 72)>=72) tradeMenu(s,menu,manual)
   return menu
 }
