@@ -66,6 +66,7 @@ function rules(data) {
   ]
   if (data.阶段==='ballot') lines.push('少数派选人少的箱子。贪婪宝箱1人开得600，2人各得200，3人以上各扣100。')
   if (data.交易定价) lines.push('按交易定价、税费和余款比较，警惕标记风险的报价。')
+  if (data.本轮租金涨幅) lines.push('本轮租金涨幅按百分比计。地产和常规租金参考已包含涨幅，不要重复加算。落点的分级租金是基础值。')
   if (data.百科 || data.经验) lines.push('百科核规则，经验仅供参考，以当前局势为准。')
   return lines.join('')
 }

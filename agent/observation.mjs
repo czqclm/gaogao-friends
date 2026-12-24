@@ -52,6 +52,7 @@ export function observeWait(c, since) {
   const reverse = reverseMove(r)
   if (reverse) report.逆转未来 = reverse
   if (g.turnUpkeep>0) report.本轮生活费=g.turnUpkeep
+  if (g.rentBoostPct>0) report.本轮租金涨幅=g.rentBoostPct
   report.本轮后续行动人数 = r.players.slice(g.turn+1).filter(o=>!o.out).length
   if (r.config.mode==='rounds') report.剩余完整轮数 = Math.max(0,r.config.rounds-g.round)
   const closing = g.closing?.[p.id]

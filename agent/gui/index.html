@@ -104,7 +104,11 @@
       </section>
       <section id="table" hidden>
         <div class="panel" id="gamePanel">
-          <div class="row wrap"><h2 id="roomTitle"></h2><span class="spacer"></span><small id="round"></small><small id="upkeep" hidden></small><button class="compact warn" id="leave">离开房间</button></div>
+          <div class="row wrap">
+            <h2 id="roomTitle"></h2><span class="spacer"></span>
+            <div class="row wrap round-facts"><small id="round"></small><small id="upkeep" hidden></small><small id="rentBoost" hidden></small></div>
+            <button class="compact warn" id="leave">离开房间</button>
+          </div>
           <div id="matchRules" class="row"><span id="modeTitle"></span><small id="turnLimit"></small>
             <button type="button" id="ruleSettings" class="link" hidden>对局设置</button></div>
           <div id="players"></div>

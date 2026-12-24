@@ -92,6 +92,7 @@ export class Controller {
         code:r.code, rev:r.rev, config:r.config, private:r.private, host:r.hostId === c.user.id,
         owner:r.ownerId === c.user.id, seated:!!p, piece:p?.piece, paused:r.paused, pauseReason:r.pauseReason,
         turnUpkeep:g?.phase!=='over' && g?.turnUpkeep>0 ? g.turnUpkeep : undefined,
+        rentBoostPct:r.config?.mode==='last' && g?.phase!=='over' && Number.isInteger(g?.rentBoostPct) && g.rentBoostPct>0 ? g.rentBoostPct : undefined,
         phase:g?.phase || 'lobby', round:g?.round, remainingMs:g && !r.paused ? Math.max(0,deadline(g)-c.now()) : null,
         turn:g && r.players[g.turn]?.name, winners:g?.winners?.map(id=>r.players.find(o=>o.id===id)?.name),
         players:r.players.map((o,i) => ({name:o.name,seat:i+1,pieceName:pieces[o.piece], mine:o === p, piece:o.piece, cash:o.cash, worth:g?.worth?.[o.id],

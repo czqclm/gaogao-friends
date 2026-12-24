@@ -34,13 +34,16 @@ function retrieve(c, book, observation) {
   keys.push('land:'+p.pos, 'talent:'+p.talent,'spirit:'+p.spirit,'die:'+p.die)
   const rows = [...new Set(keys)].map(k=>book.get(k)).filter(Boolean).slice(0,2)
   const hints = rows.map(e=>{
-    if (e.kind==='item' && (e.id==='gift' && server<89 || server<86 && ['deed','forceAuction'].includes(e.id))) {
+    const legacyRent = server<90 && !g?.rentBoostPct
+    if (e.kind==='item' && (legacyRent && ['doubleRent','street'].includes(e.id) ||
+        e.id==='gift' && server<89 || server<86 && ['deed','forceAuction'].includes(e.id))) {
       const desc=c.board.items.find(it=>it.id===e.id)?.desc
       return compact(e.title+(desc?' · '+desc:''),115)
     }
     const route = e.key==='item:reverse' && g?.phase==='path' && g.reverse
     const detail = route ? e.details.find(d=>d.label==='反向选路')?.text : undefined
-    return compact(e.title+' · '+(detail || e.summary+' '+e.details.map(d=>d.text).join(' ')),115)
+    const details = legacyRent ? e.details.filter(d=>!d.text.includes('阶梯涨租') && d.label!=='阶梯涨租' && d.label!=='租金上限') : e.details
+    return compact(e.title+' · '+(detail || e.summary+' '+details.map(d=>d.text).join(' ')),115)
   })
   const subject = {buyout:'收购',upgrade:'升级',auction:'拍卖',shop:'商店',path:'岔路',ballot:'宝箱',over:'净资产'}[g?.phase]
   if (subject && !(g.phase==='path' && g.reverse)) {
@@ -175,7 +178,7 @@ export class Journal {
         this.cursor = Math.max(this.cursor,(g.logOffset||0)+(g.log?.length||0))
         this.propertyCursor = Math.max(this.propertyCursor,(g.propertyOffset||0)+(g.propertyLog?.length||0))
         this.write({at:c.now(),rev:r.rev,round:g.round,phase:g.phase,turn:g.turn+1,me:seat(me.id),logs,cues,properties,
-          reverse:reverseMove(r),turnUpkeep:g.turnUpkeep || undefined,
+          reverse:reverseMove(r),turnUpkeep:g.turnUpkeep || undefined,rentBoostPct:g.rentBoostPct || undefined,
           tradeRetry:me.tradeRetryRound===g.round ? (me.tradeSent===g.round ? 'used' : 'granted') : undefined,
           players:r.players.map(p=>[p.piece,p.pos,p.cash,g.worth?.[p.id],p.out]),metrics:m,cursor:this.cursor,propertyCursor:this.propertyCursor})
         this.revision = r.rev

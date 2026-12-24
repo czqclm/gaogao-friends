@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0089',iteration:89,version:'V20261224_07_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0090',iteration:90,version:'V20261225_01_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -64,18 +64,22 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.match(gift.summary,/87%.*1～500.*12%.*1～300.*1% 空袋/)
   assert(gift.details.some(d=>/原价 150.*净赚约 30.*45%/.test(d.text)))
   assert(catalog.rules.some(r=>r.title==='福袋' && r.summary.includes('出局')))
-  assert.equal(catalog.rules.length,71)
-  assert.equal(catalog.tips.length,63)
-  assert.equal(catalog.updates.length,86)
+  assert(catalog.rules.some(r=>r.title==='阶梯涨租' && /16 轮.*5%.*26 轮.*30%.*340/.test(r.summary)))
+  assert(catalog.tips.some(t=>/生活费旁.*租金涨幅/.test(t.summary)))
+  assert(handbook().get('item:doubleRent').details.some(d=>/无法再提高.*不可选/.test(d.text)))
+  assert.equal(catalog.rules.length,72)
+  assert.equal(catalog.tips.length,64)
+  assert.equal(catalog.updates.length,87)
   assert.equal(catalog.updates[0].important,true)
-  assert.deepEqual(catalog.updates.slice(1,5).map(u=>u.id),['#0088','#0087','#0086','#0085'])
+  assert.deepEqual(catalog.updates.slice(1,6).map(u=>u.id),['#0089','#0088','#0087','#0086','#0085'])
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[0].title,/福袋.*扣钱.*空袋/)
-  assert.match(catalog.updates[1].title,/HD-2D/)
-  assert.match(catalog.updates[2].title,/棋子图鉴/)
-  assert.match(catalog.updates[3].title,/全部道具.*交易.*福袋/)
-  assert.match(catalog.updates[4].title,/主动撤回/)
+  assert.match(catalog.updates[0].title,/破产淘汰.*阶梯涨租/)
+  assert.match(catalog.updates[1].title,/福袋.*扣钱.*空袋/)
+  assert.match(catalog.updates[2].title,/HD-2D/)
+  assert.match(catalog.updates[3].title,/棋子图鉴/)
+  assert.match(catalog.updates[4].title,/全部道具.*交易.*福袋/)
+  assert.match(catalog.updates[5].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -261,6 +265,118 @@ test('business pricing, rent caps and the separate charge schedules',()=>{
   c.room.config.mode='last'
   p.cash=90
   assert.deepEqual(choices(c).map(o=>o.cmd.piece),[2])
+})
+
+test('the announced rent increase adds to the business base before caps and crisis',()=>{
+  const {c,p,g}=table()
+  const rent=(id,plot={level:0})=>rentInfo(c.board.tiles[id],plot,p,g).rent
+  c.room.config.mode='last'
+  g.round=26
+  assert.equal(rent(2),200)
+  for (const [pct,value] of [[5,210],[10,220],[15,230],[20,240],[25,250],[30,260]]) {
+    g.rentBoostPct=pct
+    assert.equal(rent(2),value)
+  }
+  assert.equal(rent(2,{level:1}),572)
+  assert.equal(rent(2,{level:2,business:'bank'}),624)
+  assert.equal(rent(1,{level:2,business:'park'}),422)
+  p.bonds=[1]
+  const villa={level:2,business:'villa'}
+  assert.equal(rent(16),340)
+  assert.equal(rent(16,villa),1360)
+  p.streetUntil=[6,6]
+  assert.equal(rent(2),360)
+  assert.equal(rent(16),400)
+  assert.equal(rent(16,villa),1400)
+  g.round=28
+  g.news='crisis'
+  assert.equal(rent(16,villa),840)
+  assert.equal(rent(16,{...villa,sealedUntil:6}),0)
+  delete p.streetUntil
+  assert.equal(rent(16,villa),816)
+  assert.equal(rent(16,{...villa,doubleRentUntil:6}),840)
+})
+
+test('only boosted games suppress double rent on a capped plot in both menus',()=>{
+  const {c,p,q,g}=table()
+  c.room.config.mode='last'
+  g.round=26
+  p.items=['doubleRent']
+  p.streetUntil=[6,6]
+  p.bonds=[1]
+  g.plots={
+    1:{owner:p.id,level:0}, 2:{owner:p.id,level:0},
+    4:{owner:p.id,level:0,doubleRentUntil:6}, 6:{owner:p.id,level:0,sealedUntil:6},
+    8:{owner:q.id,level:0}, 16:{owner:p.id,level:2,business:'villa'}
+  }
+  const targets=manual=>choices(c,{manual,trades:false})
+    .filter(o=>o.cmd?.action==='use' && o.cmd.item==='doubleRent').map(o=>o.cmd.value)
+  for (const manual of [true,false]) {
+    c.release=catalog.release
+    g.rentBoostPct=30
+    assert.deepEqual(targets(manual),[2])
+    assert.match(choices(c,{manual,trades:false}).find(o=>o.cmd?.item==='doubleRent').label,/360.*400/)
+    delete p.streetUntil
+    assert.deepEqual(targets(manual),[1,2,16])
+    p.streetUntil=[6,6]
+    g.rentBoostPct=0
+    assert.deepEqual(targets(manual),[1,2,16])
+    delete g.rentBoostPct
+    for (const release of [catalog.release,{iteration:89},undefined]) {
+      c.release=release
+      assert.deepEqual(targets(manual),[1,2,16])
+    }
+  }
+})
+
+test('model views and private replay use the current rent percentage without changing the actual payment',t=>{
+  const {c,p,q,g}=table()
+  const dir=mkdtempSync(join(tmpdir(),'friends-rent-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=c.journal=new Journal(dir,c,()=>{})
+  c.room.config.mode='last'
+  Object.assign(g,{round:26,rentBoostPct:30,turnUpkeep:300})
+  p.items=['doubleRent']
+  g.plots[2]={owner:p.id,level:0}
+  g.cues=[{kind:'rent',actor:q.id,target:p.id,amount:89}]
+  const decision=()=>{
+    const menu=choices(c)
+    return compactState(situation(c,menu),menu.length,{},{}).data
+  }
+  c.emit('update')
+  const boosted=decision()
+  assert.equal(boosted.本轮租金涨幅,30)
+  assert.equal(boosted.本轮生活费,300)
+  assert.match(boosted.百科.相关规则[0],/阶梯涨租/)
+  assert(boosted.地产.some(row=>row.includes('深圳湾') && row.includes('260租')))
+  c.room.rev++
+  c.release={iteration:89}
+  c.board.items.find(it=>it.id==='doubleRent').desc='指定名下地产翻倍'
+  delete g.rentBoostPct
+  g.cues=[]
+  c.emit('update')
+  const legacy=decision()
+  assert.equal(legacy.本轮租金涨幅??0,0)
+  assert.match(legacy.百科.相关规则[0],/指定名下地产翻倍/)
+  assert.doesNotMatch(JSON.stringify(legacy.百科),/阶梯涨租/)
+  assert(legacy.地产.some(row=>row.includes('深圳湾') && row.includes('200租')))
+  const rows=readFileSync(journal.file,'utf8').trim().split('\n').map(line=>JSON.parse(line))
+  assert.deepEqual(rows.map(row=>row.rentBoostPct??0),[30,0])
+  assert.deepEqual(rows.map(row=>row.metrics.income),[89,89])
+  assert.doesNotMatch(JSON.stringify([boosted,rows]),/wire-id-|同学/)
+})
+
+test('observed purchase estimates use the same rent as the active player',()=>{
+  const {c,g}=table('buy',1)
+  c.room.config.mode='last'
+  g.round=26
+  g.rentBoostPct=30
+  const report=observeWait(c,Date.now()-3000)
+  assert.equal(report.购地.常规租金参考,260)
+  const idle=compactState(situation(c,[],false,null,report),0,{task:'idle'},{}).data
+  assert.equal(idle.本轮租金涨幅,30)
+  delete g.rentBoostPct
+  assert.equal(observeWait(c,Date.now()-3000).购地.常规租金参考,200)
 })
 
 test('only the server-confirmed first withdrawal allows a fresh negotiation',async t=>{

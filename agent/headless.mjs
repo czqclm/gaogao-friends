@@ -114,12 +114,8 @@ export function canRaiseRent({g, p, board}, city) {
   if (active(p, p.streetUntil?.[city])) return false
   return Object.entries(g.plots || {}).some(([n, plot]) => {
     const t = board.tiles[n]
-    if (plot.owner !== p.id || t?.city !== city || active(p, plot.sealedUntil) ||
-        active(p, plot.doubleRentUntil)) return false
-    const pct = plot.level === 2 ? businesses[plot.business]?.[1] ?? 100 : 100
-    const base = Math.floor(t.rents[plot.level || 0] * pct / 100)
-    const rent = Math.floor(base * (city === 1 && bond(p, 1) ? 140 : 100) / 100)
-    return rent < Math.min(1400, base * 2)
+    if (plot.owner !== p.id || t?.city !== city) return false
+    return rentInfo(t,plot,p,g,true).rent > rentInfo(t,plot,p,g).rent
   })
 }
 
@@ -175,13 +171,15 @@ export function cost(g,p,price,tile) {
   return {tax:fee, total:price+fee}
 }
 
-export function rentInfo(tile,lot,p,g) {
+export function rentInfo(tile,lot,p,g,streetActive=active(p,p.streetUntil?.[tile.city])) {
   const protectedLot = active(p,lot.protectedUntil)
   if (active(p,lot.sealedUntil)) return {rent:0, protected:protectedLot}
   const payout = lot.level === 2 ? businesses[lot.business]?.[1] ?? 100 : 100
   const base = Math.floor(tile.rents[lot.level || 0] * payout / 100)
-  const boosts = (active(p,lot.doubleRentUntil) ? 100 : 0) + (tile.city === 1 && bond(p,1) ? 40 : 0)
-  const street = active(p,p.streetUntil?.[tile.city]) ? Math.max(100,Math.floor(base * 0.3)) : 0
+  // Use only the bonus advertised by the connected server. Older rooms
+  // can reach the same rounds without ever raising rents.
+  const boosts = (g.rentBoostPct || 0) + (active(p,lot.doubleRentUntil) ? 100 : 0) + (tile.city === 1 && bond(p,1) ? 40 : 0)
+  const street = streetActive ? Math.max(100,Math.floor(base * 0.3)) : 0
   const gross = Math.min(base * 2,1400,Math.floor(base * (100 + boosts) / 100) + street)
   return {rent:g.news === 'crisis' ? Math.floor(gross * 0.6) : gross, protected:protectedLot}
 }
@@ -265,12 +263,18 @@ function propertyTargets(s, item, use) {
       }
       continue
     }
+    let detail = ''
     if (item === 'doubleRent') {
       if (active(owner, lot.sealedUntil) || active(owner, lot.doubleRentUntil)) continue
+      if (g.rentBoostPct>0) {
+        const before = rentInfo(board.tiles[value],lot,owner,g).rent
+        const after = rentInfo(board.tiles[value],{...lot,doubleRentUntil:(owner.turns||0)+2},owner,g).rent
+        if (after<=before) continue
+        detail = ' · 租金 '+before+' → '+after
+      }
     } else if (active(owner, lot.protectedUntil)) continue
     if (item === 'downgrade' && !lot.level) continue
     if (item === 'seal' && active(owner, lot.sealedUntil)) continue
-    let detail = ''
     if (item === 'forceAuction') {
       const price = Math.ceil(g.quotes?.[value]?.price * 8 / 10)
       const bidder = room.players.some(o => o.id !== owner.id && !o.out && !frozen(o) &&

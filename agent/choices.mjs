@@ -40,6 +40,7 @@ export function situation(c, menu, social, focus, observation) {
     }),
     落点:g && [board.cities[t.city].name,t.name,t.rents],
     本轮生活费:g?.turnUpkeep || undefined,
+    本轮租金涨幅:g?.rentBoostPct || undefined,
     交易准备剩余秒数:g?.tradePrepareUntil ? Math.max(0,Math.ceil((g.tradePrepareUntil-(r.paused?r.pausedAt:c.now()))/1000)) : undefined,
     议价期间保留主行动:negotiating(c) || undefined,
     可交易道具:trading ? (allCardsTradable(c)

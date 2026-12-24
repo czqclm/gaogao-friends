@@ -211,8 +211,14 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 .player.mine{background:var(--wash);border-color:var(--accent)}
 .player.current{box-shadow:inset 0 -3px #f5ac40}
 .player small{font-size:11px}
-#roomTitle,#round,#upkeep{font-variant-numeric:tabular-nums}
-#upkeep{color:var(--danger);font-weight:600;background:var(--wash);border-radius:8px;padding:3px 8px}
+#roomTitle,.round-facts{font-variant-numeric:tabular-nums}
+.round-facts{gap:6px}
+#upkeep,#rentBoost{font-weight:600;border-radius:8px;padding:3px 8px;white-space:nowrap}
+#upkeep{color:var(--danger);background:var(--wash)}
+#rentBoost{color:var(--live);background:var(--mint)}
+@media(max-width:960px){
+  .round-facts:has(#rentBoost:not([hidden])){order:1;flex-basis:100%}
+}
 .player [data-estate-seat]{padding:3px 0;font-size:12px;gap:5px}
 .player [data-estate-seat]::after{content:'';border:solid currentColor;border-width:0 1.5px 1.5px 0;width:5px;height:5px;transform:rotate(45deg)}
 .player [aria-expanded=true]::after{transform:rotate(225deg)}

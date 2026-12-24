@@ -672,6 +672,8 @@ function renderRoom(r) {
   $('round').textContent = lobby ? r.players.length+'/8 席' : '第 '+r.round+' 轮'
   $('upkeep').hidden=!r.turnUpkeep
   $('upkeep').textContent=r.turnUpkeep?'生活费 −'+r.turnUpkeep.toLocaleString('zh-CN'):''
+  $('rentBoost').hidden=!r.rentBoostPct
+  $('rentBoost').textContent=r.rentBoostPct?'租金 +'+r.rentBoostPct+'%':''
   const editable=lobby && r.host && me && r.players.some(p=>p.bot)
   const editing=editable && r.players.find(p=>p.bot && p.seat===editSeat)
   if (!editing) editSeat=0
