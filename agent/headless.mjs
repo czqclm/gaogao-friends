@@ -335,14 +335,20 @@ function target(s, it, use) {
   }
 }
 
-export function inventory(s, add) {
+export function inventory(s, add, {manual=true,version}={}) {
   if (!canPlayCard(s)) return
   for (const it of s.board.items || []) {
     if (!s.p.items?.includes(it.id) || !available(s, it.id)) continue
+    // Exact payment leaves the player in the game. If the version probe
+    // failed, rely on this server's item description, not the bundled book.
+    const risk = it.id==='gift' && s.room.config.mode==='last' && s.p.cash<300 &&
+      (version == null ? /12%\s*扣/.test(it.desc || '') : version>=89)
+    if (risk && !manual) continue
     target(s, it, (label, args, defended) => {
       const score = !defended && ['tax','steal'].includes(it.id) ? 20 :
         ['gift','guard','cleanse','summon'].includes(it.id) ? 18 : 0
-      add([it.name,label].filter(Boolean).join(' · '), 'use', {item:it.id,...args}, score)
+      add([it.name,risk && '现金不足 300，开袋可能破产',label].filter(Boolean).join(' · '),
+        'use', {item:it.id,...args}, risk ? -1 : score, risk)
     })
   }
 }

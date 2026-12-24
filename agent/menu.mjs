@@ -262,7 +262,8 @@ export function choices(c,{manual=true,trades=true}={}) {
   const s = { board, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
     held:negotiating(c), retrySupported:version>=85, legacyTrade:version===72,
     newPricing:newPricing(c), allCards:allCardsTradable(c) }
-  const add = (label, action, args = {}, score = 0) => menu.push({ label, score, cmd:action ? { action, ...args } : null })
+  const add = (label, action, args = {}, score = 0, risk = false) =>
+    menu.push({ label, score, ...(risk && {risk}), cmd:action ? { action, ...args } : null })
   const locked = frozen(p)
   const skip = () => add('放弃本次操作', 'skip', {}, 1)
   const dieName = id => (diceTypes[id] || [id]).join(' · ')
@@ -312,7 +313,7 @@ export function choices(c,{manual=true,trades=true}={}) {
           if (Math.floor(p.walked / 48) > (p.changedLap || 0)) {
             for (const item of Object.keys(diceTypes)) if (item !== (p.die || 'normal')) add('换骰 · ' + dieName(item), 'changeDie', {item})
           }
-          inventory(s,add)
+          inventory(s,add,{manual,version})
         }
         break
       case 'path':

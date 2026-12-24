@@ -40,7 +40,16 @@ export function tableEvents(previous, room, board) {
       case 'waive': add(kind,actor,target,a+' 在'+t+'免去应付给'+b+'的租金 '+amount,4,t); break
       case 'property': add(kind,actor,target,a+' 花 '+amount+(target?' 从'+b+'手中买下':' 买入')+t,3,t); break
       case 'upgrade': add(kind,actor,null,a+' 把'+t+'升到 '+amount+' 级',3,t); break
-      case 'gift': add(kind,actor,null,a+' 打开福袋'+(amount>0?'，获得 '+amount+' 金币':''),2); break
+      case 'gift': {
+        let result = ''
+        if (amount>0) result = '，获得 '+amount+' 金币'
+        else if (amount<0 || detail==='loss') {
+          result = amount<0 ? '，扣除 '+Math.abs(amount)+' 金币' : '，现金不足'
+          if (room.players[seat(actor)-1].out) result += '，破产出局'
+        } else if (detail==='empty') result = '，开出空福袋，现金不变'
+        add(kind,actor,null,a+' 打开福袋'+result,amount>0 ? 2 : 1)
+        break
+      }
       case 'shop': add(kind,actor,null,a+' 花 '+amount+' 购买'+(item(detail)||'道具'),2,t); break
       case 'stopped': add(kind,actor,target,b+' 被'+a+'的路障拦在'+t,5,t); break
       case 'unbox': add(kind,actor,null,a+' 拆到恶作剧快递，损失 '+amount,5); break

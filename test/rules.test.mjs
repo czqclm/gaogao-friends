@@ -5,7 +5,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {compactState} from '../agent/context.mjs'
 import {Game} from '../agent/game.mjs'
-import {tableEvents} from '../agent/events.mjs'
+import {eventReply, tableEvents} from '../agent/events.mjs'
 import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../agent/choices.mjs'
 import {buyoutsLeft, tradesLeft, rentInfo, tax, preview} from '../agent/headless.mjs'
 import {handbook, Journal, MEMORY_BYTES} from '../agent/journal.mjs'
@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0086',iteration:86,version:'V20261224_04_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0089',iteration:89,version:'V20261224_07_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -61,16 +61,21 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.match(card.summary,/翻倍骰或遥控骰子/)
   const gift=handbook().get('item:gift')
   assert.equal(gift.price,150)
-  assert.match(gift.summary,/180～500.*金额越高.*概率越低/)
+  assert.match(gift.summary,/87%.*1～500.*12%.*1～300.*1% 空袋/)
+  assert(gift.details.some(d=>/原价 150.*净赚约 30.*45%/.test(d.text)))
+  assert(catalog.rules.some(r=>r.title==='福袋' && r.summary.includes('出局')))
   assert.equal(catalog.rules.length,71)
-  assert.equal(catalog.tips.length,62)
-  assert.equal(catalog.updates.length,83)
+  assert.equal(catalog.tips.length,63)
+  assert.equal(catalog.updates.length,86)
   assert.equal(catalog.updates[0].important,true)
-  assert.equal(catalog.updates[1].id,'#0085')
+  assert.deepEqual(catalog.updates.slice(1,5).map(u=>u.id),['#0088','#0087','#0086','#0085'])
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[0].title,/全部道具.*交易.*福袋/)
-  assert.match(catalog.updates[1].title,/主动撤回/)
+  assert.match(catalog.updates[0].title,/福袋.*扣钱.*空袋/)
+  assert.match(catalog.updates[1].title,/HD-2D/)
+  assert.match(catalog.updates[2].title,/棋子图鉴/)
+  assert.match(catalog.updates[3].title,/全部道具.*交易.*福袋/)
+  assert.match(catalog.updates[4].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -391,8 +396,16 @@ test('trade options and gift tips follow the connected server',t=>{
     return compactState(situation(c,menu),menu.length,{},{}).data
   }
   assert.match(options().可交易道具,/全部手牌/)
-  assert.match(rules().相关规则[0],/180～500/)
-  c.board.items.find(it=>it.id==='gift').desc='打开福袋，获得 180 现金'
+  assert.match(rules().相关规则[0],/12% 扣.*空袋/)
+  const gift=c.board.items.find(it=>it.id==='gift')
+  gift.desc='随机获得 180～500 金币，金额越高，出现概率越低'
+  for(const iteration of [86,87,88]) {
+    c.release={iteration}
+    assert.match(options().可交易道具,/全部手牌/)
+    assert.match(rules().相关规则[0],/180～500/)
+    assert.doesNotMatch(JSON.stringify(rules()),/12% 扣|空袋/)
+  }
+  gift.desc='打开福袋，获得 180 现金'
   for(const release of [{iteration:85},{version:'unrecognized'},undefined]) {
     c.release=release
     assert.match(options().可交易道具,/仅普通道具/)
@@ -401,12 +414,101 @@ test('trade options and gift tips follow the connected server',t=>{
   }
 })
 
-test('gift events show the credited amount from the server',()=>{
+test('a risky gift stays manual without restricting sales or safe uses',()=>{
+  const {c,p}=table()
+  const open=o=>o.cmd?.action==='use' && o.cmd.item==='gift'
+  const automatic=()=>choices(c,{manual:false})
+  p.items=['gift']
+  c.room.config.mode='last'
+  p.cash=299
+  for(const release of [catalog.release,{version:catalog.release.version},undefined]) {
+    c.release=release
+    const option=choices(c).find(open)
+    assert.match(option.label,/可能破产/)
+    assert.equal(option.risk,true)
+    assert.equal(automatic().some(open),false)
+    assert.equal(localChoice(automatic()).cmd.action,'roll')
+  }
+  c.release=catalog.release
+  assert(automatic().some(o=>o.cmd?.extra?.give?.item==='gift'))
+  for(const [mode,cash] of [['last',300],['rounds',0],['time',0]]) {
+    c.room.config.mode=mode
+    p.cash=cash
+    assert(automatic().some(open))
+    assert.doesNotMatch(choices(c).find(open).label,/可能破产/)
+  }
+  c.room.config.mode='last'
+  c.board.items.find(it=>it.id==='gift').desc='随机获得 180～500 金币'
+  for(const release of [{iteration:86},{iteration:87},{iteration:88},undefined]) {
+    c.release=release
+    assert(automatic().some(open))
+  }
+})
+
+test('gift advice requires an available card and a risk of elimination',()=>{
+  const {c,q,g}=table('roll',1)
+  c.room.config.mode='last'
+  q.items=['gift']
+  q.cash=299
+  const observe=()=>observeWait(c,Date.now()-4000)
+  const risk=observe()
+  assert(risk.福袋风险)
+  assert.match(quickHint(risk),/福袋.*破产/)
+  q.cash=300
+  assert(!observe().福袋风险)
+  q.cash=299
+  g.itemsUsed=3
+  assert.equal(observe(),undefined)
+})
+
+test('gift events distinguish income, empty bags and the actual loss at elimination',()=>{
   const {c,p,g}=table()
   const before=structuredClone(c.room)
   c.room.rev++
-  g.cues=[{kind:'gift',actor:p.id,amount:417}]
-  assert.match(tableEvents(before,c.room,c.board).find(e=>e.kind==='gift').text,/福袋.*417/)
+  const event=cue=>{
+    g.cues=[{kind:'gift',actor:p.id,...cue}]
+    return tableEvents(before,c.room,c.board).find(e=>e.kind==='gift')
+  }
+  assert.match(event({amount:417}).text,/福袋.*417/)
+  for(const [cue,label,out] of [
+    [{detail:'loss',amount:-300},/扣除 300 金币/,false],
+    [{detail:'empty'},/空福袋/,false],
+    [{detail:'loss',amount:-41},/扣除 41 金币.*破产出局/,true],
+    [{detail:'loss'},/破产出局/,true]
+  ]) {
+    p.out=out
+    const e=event(cue)
+    assert.match(e.text,label)
+    if(out) assert.doesNotMatch(e.text,/空福袋/)
+    assert.equal(e.priority,1)
+    assert.notEqual(eventReply(e,'auto',c.room,p.id)?.sticker,'praise')
+  }
+})
+
+test('a final gift penalty remains in the private replay without counting as rent',t=>{
+  const {c,p,q,g}=table()
+  const dir=mkdtempSync(join(tmpdir(),'friends-gift-review-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  const journal=new Journal(dir,c,()=>{})
+  c.room.config.mode='last'
+  p.cash=g.worth[p.id]=41
+  c.emit('update')
+  c.room.rev++
+  p.cash=g.worth[p.id]=0
+  p.out=true
+  g.phase='over'
+  g.winners=[q.id]
+  g.log=[p.name+' 支付福袋罚金 41',p.name+' 破产出局']
+  g.cues=[{kind:'gift',actor:p.id,amount:-41,detail:'loss'}]
+  c.emit('update')
+  const review=journal.reviewInput()
+  assert.equal(review.付租,0)
+  assert.equal(review.收租,0)
+  assert.match(review.关键轮次[0].主要事件,/福袋罚金 41.*破产出局/)
+  const frame=JSON.parse(readFileSync(journal.file,'utf8').trim().split('\n').at(-1))
+  assert.equal(frame.cues[0].amount,-41)
+  assert.equal(frame.cues[0].detail,'loss')
+  assert.doesNotMatch(JSON.stringify([frame,review]),/wire-id-|同学/)
 })
 
 function negotiation() {

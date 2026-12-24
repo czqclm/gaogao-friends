@@ -34,7 +34,7 @@ function retrieve(c, book, observation) {
   keys.push('land:'+p.pos, 'talent:'+p.talent,'spirit:'+p.spirit,'die:'+p.die)
   const rows = [...new Set(keys)].map(k=>book.get(k)).filter(Boolean).slice(0,2)
   const hints = rows.map(e=>{
-    if (server<86 && e.kind==='item' && ['gift','deed','forceAuction'].includes(e.id)) {
+    if (e.kind==='item' && (e.id==='gift' && server<89 || server<86 && ['deed','forceAuction'].includes(e.id))) {
       const desc=c.board.items.find(it=>it.id===e.id)?.desc
       return compact(e.title+(desc?' · '+desc:''),115)
     }
@@ -167,6 +167,7 @@ export class Journal {
           }
           if (kind==='rent' && target===me.id) m.income+=amount||0
           if (kind==='unbox' && actor===me.id) m.parcel+=amount||0
+          if (kind==='gift') amount ??= 0
           if (['counter','snow','reflect'].includes(kind) && actor===me.id) m.defense++
           if (['magnet','swap','steal','tax','parcel','parcelPlus'].includes(kind)) m.tricks++
           return {kind,actor:seat(actor),target:seat(target),from,to,amount,detail:text(detail)}
