@@ -25,6 +25,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 import catalog from '../game/catalog.json' with {type:'json'}
+import { iteration } from './roster.mjs'
 
 const byKind = kind => Object.fromEntries(catalog.book.filter(e => e.kind === kind)
   .map(e => [e.id, [e.title, e.faces ? e.faces.join('') : e.summary]]))
@@ -56,7 +57,14 @@ export const canPlayCard = ({g, p, turn}) => turn && g.phase === 'roll' && !p.pi
   !g.rollOffer && !p.jailed && !p.hospital && (g.itemsUsed || 0) < 3
 export const itemName = (board, id) => board.items?.find(x => x.id === id)?.name || id
 export const tileName = (board, n) => '#' + n + ' ' + (board.tiles[n]?.name || '')
-const bond = (p, city) => Array.isArray(p.bonds) ? p.bonds.includes(city) : p.bond === city
+export const bond = (p, city) => Array.isArray(p.bonds) ? p.bonds.includes(city) : p.bond === city
+
+// A failed version probe must not apply the bundled rules to an older host.
+export function globalShenzhen({release, board}) {
+  const version = iteration(release)
+  return version == null ? /全图.*六折.*全图.*八折/.test(board?.cities?.[0]?.perk || '') : version >= 91
+}
+const shenzhenDiscount = (s, tile) => !s.p.out && bond(s.p, 0) && (tile.city === 0 || globalShenzhen(s))
 
 export function tax(g, p, n, price) {
   const holdings = Object.values(g.plots || {}).filter(x => x.owner === p.id).length
@@ -65,10 +73,11 @@ export function tax(g, p, n, price) {
   return Math.ceil(price * rate / (summit ? 200 : 100))
 }
 
-export function bankPrice({g, p}, tile) {
+export function bankPrice(s, tile) {
+  const {g} = s
   let price = g.quotes?.[tile.id]?.price ?? tile.price
   if (g.news === 'boom') price = Math.floor(price * 12 / 10)
-  return tile.city === 0 && bond(p, 0) ? Math.floor(price * 8 / 10) : price
+  return shenzhenDiscount(s, tile) ? Math.floor(price * 8 / 10) : price
 }
 
 export function shopPrice({room, g, p}, item) {
@@ -81,9 +90,10 @@ export function shopPrice({room, g, p}, item) {
   return Math.max(0, price - (p.shopCredit || 0) - (p.mallCredit || 0))
 }
 
-export function buildPrice({g, p}, tile) {
+export function buildPrice(s, tile) {
+  const {g, p} = s
   const paired = partner(tile)
-  const rate = Math.min(tile.city === 0 && bond(p, 0) ? 60 : 100,
+  const rate = Math.min(shenzhenDiscount(s, tile) ? 60 : 100,
     g.plots[paired]?.owner === p.id ? 85 : 100, g.news === 'boom' ? 70 : 100,
     g.news === 'develop' || (g.news === 'summit' && tile.city === 1) ? 50 : 100)
   const rebate = (talentReady(p, 'architect') ? 120 : 0) + (p.spirit === 'sakura' ? 150 : 0)

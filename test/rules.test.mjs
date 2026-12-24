@@ -51,7 +51,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0090',iteration:90,version:'V20261225_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0091',iteration:91,version:'V20261225_02_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -68,18 +68,23 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert(catalog.tips.some(t=>/生活费旁.*租金涨幅/.test(t.summary)))
   assert(handbook().get('item:doubleRent').details.some(d=>/无法再提高.*不可选/.test(d.text)))
   assert.equal(catalog.rules.length,72)
-  assert.equal(catalog.tips.length,64)
-  assert.equal(catalog.updates.length,87)
+  assert.equal(catalog.tips.length,65)
+  assert(catalog.rules.some(r=>r.title==='四城羁绊奖励' && /深圳.*全图.*八折.*六折.*强购.*拍卖.*自由交易/.test(r.summary)))
+  assert(catalog.tips.some(t=>/深圳羁绊/.test(t.title) && /梅田.*240.*192.*160.*96/.test(t.detail)))
+  assert(handbook().get('item:permit').details.some(d=>/深圳羁绊.*全图.*六折/.test(d.text)))
+  assert(handbook().get('land:1').details.some(d=>/全图.*六折.*八折/.test(d.text)))
+  assert.equal(catalog.updates.length,88)
   assert.equal(catalog.updates[0].important,true)
-  assert.deepEqual(catalog.updates.slice(1,6).map(u=>u.id),['#0089','#0088','#0087','#0086','#0085'])
+  assert.deepEqual(catalog.updates.slice(1,7).map(u=>u.id),['#0090','#0089','#0088','#0087','#0086','#0085'])
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[0].title,/破产淘汰.*阶梯涨租/)
-  assert.match(catalog.updates[1].title,/福袋.*扣钱.*空袋/)
-  assert.match(catalog.updates[2].title,/HD-2D/)
-  assert.match(catalog.updates[3].title,/棋子图鉴/)
-  assert.match(catalog.updates[4].title,/全部道具.*交易.*福袋/)
-  assert.match(catalog.updates[5].title,/主动撤回/)
+  assert.match(catalog.updates[0].title,/深圳羁绊.*全图/)
+  assert.match(catalog.updates[1].title,/破产淘汰.*阶梯涨租/)
+  assert.match(catalog.updates[2].title,/福袋.*扣钱.*空袋/)
+  assert.match(catalog.updates[3].title,/HD-2D/)
+  assert.match(catalog.updates[4].title,/棋子图鉴/)
+  assert.match(catalog.updates[5].title,/全部道具.*交易.*福袋/)
+  assert.match(catalog.updates[6].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -265,6 +270,113 @@ test('business pricing, rent caps and the separate charge schedules',()=>{
   c.room.config.mode='last'
   p.cash=90
   assert.deepEqual(choices(c).map(o=>o.cmd.piece),[2])
+})
+
+test('Shenzhen prices follow the connected server and the buyer’s current bonds',()=>{
+  const {c,p,q,g}=table('buy')
+  c.release={iteration:91}
+  const buy=()=>choices(c,{trades:false}).find(o=>o.cmd.action==='buy')
+  p.bond=0
+  p.bonds=[]
+  p.pos=1
+  assert.match(buy().label,/240$/)
+  p.bonds=[0]
+  p.cash=192
+  for (const id of [1,11,21,31]) {
+    p.pos=id
+    assert.match(buy().label,/192$/)
+  }
+  p.cash=191
+  assert.equal(buy(),undefined)
+  p.cash=372
+  assert.equal(localChoice(choices(c,{manual:false,trades:false})).cmd.action,'buy')
+  g.news='boom'
+  assert.match(buy().label,/230$/)
+  delete g.news
+  g.quotes[31].price=264
+  assert.match(buy().label,/211$/)
+  for (const release of [{iteration:90},{version:'V20261225_01_PUBLISH'},undefined]) {
+    c.release=release
+    p.pos=31
+    assert.match(buy().label,/264$/)
+    p.pos=1
+    assert.match(buy().label,/192$/)
+  }
+  p.pos=31
+  c.board.cities[0].perk='全图地产升级六折，购买全图空地八折'
+  assert.match(buy().label,/211$/)
+  q.bonds=[0]
+  p.bonds=[]
+  assert.match(buy().label,/264$/)
+})
+
+test('landing and permit upgrades apply the best discount before credit',()=>{
+  const {c,p,g}=table('upgrade')
+  c.release={iteration:91}
+  p.pos=31
+  p.bonds=[0]
+  p.cash=96
+  p.items=['permit']
+  g.plots={31:{owner:p.id,level:0},32:{owner:p.id,level:0}}
+  const upgrades=()=>choices(c,{trades:false}).filter(o=>o.cmd.action==='upgrade')
+  assert.match(upgrades()[0].label,/花费 96/)
+  g.news='boom'
+  assert.match(upgrades()[0].label,/花费 96/)
+  g.news='develop'
+  assert.match(upgrades()[0].label,/花费 80/)
+  delete g.news
+  p.buildCredit=80
+  p.cash=16
+  assert.match(upgrades()[0].label,/花费 16/)
+  g.phase='roll'
+  const permit=()=>choices(c,{manual:false,trades:false}).find(o=>o.cmd.item==='permit' && o.cmd.value===31)
+  assert.match(permit().label,/花费 16/)
+  p.cash=15
+  assert.equal(permit(),undefined)
+  p.cash=300
+  c.release={iteration:90}
+  assert.match(permit().label,/花费 56/)
+})
+
+test('Shenzhen hints quote the acting seat and never reduce a transfer price',t=>{
+  const {c,p,q,g}=table('buy',1)
+  c.release={iteration:91}
+  const dir=mkdtempSync(join(tmpdir(),'friends-shenzhen-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  c.journal=new Journal(dir,c,()=>{})
+  q.pos=31
+  q.cash=200
+  q.bonds=[0]
+  g.plots={1:{owner:q.id},2:{owner:q.id},4:{owner:q.id}}
+  const report=()=>observeWait(c,Date.now()-3000)
+  const hints=()=>compactState(situation(c,[],false,null,report()),0,{task:'idle'},{}).data.百科.相关规则
+  assert.equal(report().购地.含税实付,192)
+  assert.equal(report().购地.买后现金,8)
+  assert.equal(report().购地.净资产即时变化,0)
+  assert(hints().some(s=>/全图空地八折.*升级六折/.test(s)))
+  q.cash=1000
+  c.release={iteration:90}
+  assert.equal(report().购地.含税实付,240)
+  assert(hints().some(s=>/仅深圳空地八折/.test(s)))
+  c.release={iteration:91}
+  g.phase='buyout'
+  g.plots[31]={owner:p.id,level:0}
+  g.quotes[31]={price:264,proceeds:264}
+  assert.equal(report().购地.含税实付,357)
+  assert.equal(report().购地.税额,93)
+  g.turn=0
+  p.pos=31
+  p.bonds=[0]
+  g.plots={1:{owner:p.id},2:{owner:p.id},4:{owner:p.id},31:{owner:q.id,level:0}}
+  assert.match(choices(c)[0].label,/收购含税.*357/)
+  g.phase='auction'
+  g.auction={tileId:31,sellerId:q.id,price:264}
+  assert.match(choices(c)[0].label,/出价 264 含税 357/)
+  g.phase='roll'
+  delete g.auction
+  const offer=choices(c).find(o=>o.cmd?.extra?.ask.plot===31 && !o.cmd.extra.give.plot)
+  assert.equal(offer.cmd.extra.give.cash,264)
+  assert.match(offer.label,/税 93/)
 })
 
 test('the announced rent increase adds to the business base before caps and crisis',()=>{

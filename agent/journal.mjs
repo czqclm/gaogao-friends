@@ -2,7 +2,7 @@ import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 import { privateDir, writePrivate } from './settings.mjs'
-import { rulesFor, talents, diceTypes } from './headless.mjs'
+import { bond, globalShenzhen, rulesFor, talents, diceTypes } from './headless.mjs'
 import { seatRedactor } from './events.mjs'
 import { reverseMove } from './observation.mjs'
 import { modeTitle } from './gui/rules.js'
@@ -21,6 +21,7 @@ export function handbook(board,c) {
 function retrieve(c, book, observation) {
   const {updates,release:latest,tips,rules} = rulesFor(c)
   const server=iteration(c.release) ?? 0
+  const allCities=globalShenzhen(c)
   const g = c.room.game, p = c.room.players[observation?.行动人席位-1] || c.me
   const keys = []
   if (observation?.磁铁可选目标席位) keys.push('item:magnet','item:parcel')
@@ -42,13 +43,19 @@ function retrieve(c, book, observation) {
     }
     const route = e.key==='item:reverse' && g?.phase==='path' && g.reverse
     const detail = route ? e.details.find(d=>d.label==='反向选路')?.text : undefined
-    const details = legacyRent ? e.details.filter(d=>!d.text.includes('阶梯涨租') && d.label!=='阶梯涨租' && d.label!=='租金上限') : e.details
+    let details = legacyRent ? e.details.filter(d=>!d.text.includes('阶梯涨租') && d.label!=='阶梯涨租' && d.label!=='租金上限') : e.details
+    if (!allCities) details=details.filter(d=>!d.text.includes('深圳羁绊') &&
+      !(e.kind==='land' && e.city===0 && ['城市羁绊','折扣范围'].includes(d.label)))
     return compact(e.title+' · '+(detail || e.summary+' '+details.map(d=>d.text).join(' ')),115)
   })
   const subject = {buyout:'收购',upgrade:'升级',auction:'拍卖',shop:'商店',path:'岔路',ballot:'宝箱',over:'净资产'}[g?.phase]
   if (subject && !(g.phase==='path' && g.reverse)) {
-    const tip = tips.find(t=>t.title.includes(subject)||t.summary.includes(subject))
+    const tip = tips.find(t=>(allCities || !t.title.includes('深圳羁绊')) && (t.title.includes(subject)||t.summary.includes(subject)))
     if (tip) hints.push(compact(tip.summary,75))
+  }
+  if (p && !p.out && bond(p,0) && (['buy','upgrade','buyout','prize','auction'].includes(g?.phase) ||
+      g?.phase==='roll' && (p.items?.includes('permit') || g.trades?.length))) {
+    hints.push('深圳羁绊生效，'+(allCities?'全图':'仅深圳')+'空地八折，升级六折（含许可证）。收购、竞拍和交易不享受此折扣。')
   }
   if (g?.trades?.length || g?.phase==='roll' && g.turn===c.room.players.indexOf(c.me)) {
     const trade=rules.find(r=>r.title===(g.trades?.length?'议价计时':'交易次数'))

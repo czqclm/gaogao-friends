@@ -259,7 +259,7 @@ export function choices(c,{manual=true,trades=true}={}) {
       g.phase === 'over' || now >= deadline(g)) return menu
   const board = liveBoard(c), t = board.tiles[p.pos], x = g.plots?.[p.pos]
   const version=iteration(c.release)
-  const s = { board, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
+  const s = { board, release:c.release, room:r, g, p, now, turn:r.players[g.turn]?.id===p.id,
     held:negotiating(c), retrySupported:version>=85, legacyTrade:version===72,
     newPricing:newPricing(c), allCards:allCardsTradable(c) }
   const add = (label, action, args = {}, score = 0, risk = false) =>

@@ -64,7 +64,7 @@ export function observeWait(c, since) {
     if (!purchase || report.律师拦截) {
       report.可购入 = false
     } else {
-      const q = owner ? cost(g,p,g.quotes[p.pos].proceeds,tile) : {tax:0,total:bankPrice({g,p},tile)}
+      const q = owner ? cost(g,p,g.quotes[p.pos].proceeds,tile) : {tax:0,total:bankPrice({g,p,board,release:c.release},tile)}
       const plot = {level:g.plots?.[p.pos]?.level ?? 0,business:g.plots?.[p.pos]?.business}
       const count = Object.entries(g.plots || {}).filter(([id,x])=>x.owner===p.id && board.tiles[id].city===tile.city).length
       report.购地 = {含税实付:q.total,税额:q.tax,买后现金:p.cash-q.total,净资产即时变化:q.tax ? -q.tax : 0,
