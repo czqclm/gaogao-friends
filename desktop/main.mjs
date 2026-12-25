@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, Menu, Tray, ipcMain, safeStorage, shell, nativeImage, session } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, Menu, Tray, ipcMain, safeStorage, shell, nativeImage, session } from 'electron'
 import { join, dirname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { readFileSync, mkdtempSync, existsSync, readdirSync, rmSync } from 'node:fs'
@@ -7,14 +7,18 @@ import { Settings, writePrivate } from '../agent/settings.mjs'
 import { Fleet } from '../agent/fleet.mjs'
 import { Updater } from './updates.mjs'
 import { install } from './install.mjs'
+import { ViewStream } from '../agent/gui/frames.js'
+import manifest from '../package.json' with {type:'json'}
 
 const smoke=process.argv.includes('--smoke-test')
-const title='糕糕的AI朋友们'
+const preview=app.isPackaged && manifest.channel==='preview'
+const title=preview?'糕糕的AI朋友们体验版':'糕糕的AI朋友们'
 const root=join(import.meta.dirname,'..','agent','gui')
 const page=pathToFileURL(join(root,'index.html')).href
-const operations=new Set(('view tabs new_tab close_tab copy_key accounts login switch disconnect forget configure models test tune '+
-  'pieces usage journal open_journal decision resident stop pause_agent hall saves create join resume leave piece seat fill start pause continue rules auto act observe say sticker emote').split(' '))
+const operations=new Set(('view tabs new_tab close_tab copy_key accounts login switch disconnect forget configure models test cancel_test tune '+
+  'pieces usage journal open_journal decision resident stop pause_agent hall saves create practice join resume leave piece seat fill start pause continue rules auto act observe say sticker emote chat_view retry quiet').split(' '))
 app.setName(title)
+if (preview) app.setPath('userData',join(app.getPath('appData'),title))
 if (smoke) app.setPath('userData',mkdtempSync(join(tmpdir(),'friends-smoke-')))
 let window, tray, fleet, updater, quitting=false, applying=false
 const occupied=()=>[...fleet.slots.values()].some(s=>s.busy || s.c?.room || s.pilot?.active || s.pilot?.job || s.resident.enabled || s.session.pending)
@@ -48,14 +52,32 @@ async function launch() {
   const data=app.getPath('userData')
   const pref=join(data,'auto-update')
   const dir=join(data,'updates')
-  const automatic=!existsSync(pref) || readFileSync(pref,'utf8')==='on'
-  const enabled=app.isPackaged && !smoke
+  const automatic=!preview && (!existsSync(pref) || readFileSync(pref,'utf8')==='on')
+  const enabled=app.isPackaged && !smoke && !preview
   fleet=new Fleet(new Settings(data,smoke?null:safeStorage))
+  const stream=new ViewStream()
+  // The renderer requests data for its current tab. Only send invalidations
+  // across this channel, never room data, keys or IPC events.
+  const changes=new Map()
+  let flush
+  fleet.changed=(id,kind='view')=>{
+    if (changes.get(id)!=='view') changes.set(id,kind)
+    if (flush) return
+    flush=setTimeout(()=>{
+      flush=null
+      if (!quitting && window && !window.isDestroyed() && window.webContents.getURL()===page) {
+        window.webContents.send('friends:changed',Object.fromEntries(changes))
+      }
+      changes.clear()
+    },kind==='chat'?24:55)
+  }
   fleet.openJournal=async path=>{
     if (dirname(path)!==join(data,'history') || await shell.openPath(path)) throw Error('无法打开复盘目录')
   }
   updater=new Updater({dir,enabled,version:app.getVersion(),automatic,
+    notify:()=>fleet.changed('update','update'),
     install:(file,info)=>install(file,info,!quitting)})
+  if (preview) updater.state.preview=true
   if (enabled) {
     for (const folder of existsSync(dir)?readdirSync(dir):[]) {
       if (/^\d+\.\d+\.\d+$/.test(folder) && folder===app.getVersion()) {
@@ -70,8 +92,15 @@ async function launch() {
     try {
       if (event.senderFrame!==window.webContents.mainFrame || event.senderFrame.url!==page || !args || typeof args!=='object') throw Error('不允许的来源')
       if (op==='update_status') return {ok:true,data:updater.state}
+      if (preview && ['auto_update','check_update','install_update'].includes(op)) return {ok:true,data:updater.state}
       if (applying || quitting) throw Error('正在退出')
       if (op==='shutdown') { setImmediate(()=>app.quit()); return {ok:true} }
+      if (op==='copy_code') {
+        const room=fleet.slots.get(args.tab)?.c?.room
+        if (!room || room.private || room.code!==args.code) throw Error('请在公开房间复制当前房间号')
+        clipboard.writeText(room.code)
+        return {ok:true}
+      }
       if (op==='auto_update') {
         writePrivate(pref,args.enabled?'on':'off')
         updater.state.automatic=!!args.enabled
@@ -82,8 +111,11 @@ async function launch() {
       if (op==='install_update') return {ok:true,data:updater.state.stage==='ready'?await applyUpdate(true):await updater.start()}
       if (!operations.has(op)) throw Error('未知的客户端操作')
       delete args.automatic
-      const result=await fleet.invoke(op,args)
-      if (op==='view') result.update=updater.state
+      let result=await fleet.invoke(op,args)
+      if (op==='view') {
+        result.update=updater.state
+        if (args.stream===true) result=stream.send(result,args.since)
+      }
       return {ok:true,data:result}
     } catch(e) {return {ok:false,message:e.message||'操作未完成'}}
   })
@@ -116,7 +148,12 @@ async function launch() {
           if (img.naturalWidth!==w || img.naturalHeight!==h) throw Error('Unexpected image dimensions: '+kind+' '+n)
         }))
       }
-      return view.tabs.length===1 && view.pieces.length===view.signatures.length && view.pieces.length>=32 && !!document.getElementById('updates') && !window.require
+      const visible=id=>!document.getElementById(id).hidden
+      document.getElementById('showModel').click()
+      const model=visible('modelPanel') && document.getElementById('provider').value==='local'
+      document.getElementById('showControls').click()
+      return model && visible('main') && visible('controlPanel') && !visible('modelPanel') && !visible('fatal') &&
+        view.tabs.length===1 && view.pieces.length===view.signatures.length && view.pieces.length>=32 && !!document.getElementById('updates') && !window.require
     })()`)
     console.log('Desktop smoke test:',ok?'OK':'Failed')
     return app.exit(ok?0:1)

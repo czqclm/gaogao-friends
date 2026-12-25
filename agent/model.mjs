@@ -5,7 +5,7 @@ import { generate, generationBody } from './providers.mjs'
 export { listModels, tokenUsage } from './providers.mjs'
 
 export const defaults = {
-  provider:'local',
+  provider:'local', decisionSeconds:6,
   models:Object.fromEntries(providers.map(id=>[id,suggestedModels[id][0] || ''])),
   efforts:Object.fromEntries(providers.map(id=>[id,id==='deepseek'?'none':'auto'])),
   endpoints:{...defaultEndpoints}, protocols:{...defaultProtocols},
@@ -43,7 +43,7 @@ export async function metered(counters,record,request) {
     for (const counter of counters) {
       counter.pending--
       if (!record.usage) counter.unknown++
-      else for (const k of ['input','output','cached','reasoning','total']) counter[k] += record.usage[k]
+      else for (const k of ['input','output','cached','reasoning','total']) counter[k] += record.usage[k] ?? 0
     }
   }
 }

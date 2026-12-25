@@ -46,6 +46,9 @@ export class Resident {
     const prefix = this.slot.c.base+code
     return this.excluded.has(prefix) || this.excluded.has(prefix+'#'+this.slot.selected)
   }
+  occupied(code) {
+    return !!this.slot.fleet?.roomTaken(this.slot.c,code)
+  }
   bind(c) {
     c.on('chat',m=>{
       const slot = this.slot
@@ -76,6 +79,7 @@ export class Resident {
     clearTimeout(this.leaveTimer)
     this.rejected = null
     this.lastTable = null
+    this.joining = null
     this.avoid.clear()
   }
   set(enabled,continuingPilot=null) {
@@ -137,7 +141,7 @@ export class Resident {
       }
       this.message = r.game ? '正在对局' : '等待房主开局'
       if (!r.game && !r.paused && !this.reminded && now-this.joinedAt>=20000 && r.hostId!==c.user.id &&
-          pilot.active && !pilot.job && r.players.length>=3 &&
+          pilot.active && !pilot.quiet && !pilot.job && r.players.length>=3 &&
           r.players.every(p=>(p.bot||p.online) && p.piece>=0)) {
         this.reminded = true
         const shared = slot.fleet?.reminders
@@ -161,7 +165,7 @@ export class Resident {
     this.message = '正在扫描公开准备房'
     const current = ()=>!signal.aborted && slot.c===c && c.status==='online' && !c.room
     try {
-      const rooms = candidates(await slot.invoke('hall')).filter(o=>!this.avoid.has(o.code) && !this.blocked(o.code))
+      const rooms = candidates(await slot.invoke('hall')).filter(o=>!this.avoid.has(o.code) && !this.blocked(o.code) && !this.occupied(o.code))
       if (!current()) return
       if (!rooms.length) { this.message = '暂无可加入的公开准备房'; return }
       this.message = '发现 '+rooms.length+' 个准备房，正在选择'
@@ -169,9 +173,11 @@ export class Resident {
       if (!current()) return
       if (!picked) { this.message = '决定继续等待'; return }
       const available = candidates(await slot.invoke('hall')).find(o=>o.code===picked.code)
-      if (!current() || !available || this.blocked(picked.code)) return
+      if (!current() || !available || this.blocked(picked.code) || this.occupied(picked.code)) return
       this.avoid.set(picked.code,now+30000)
-      await slot.invoke('join',{code:picked.code,automatic:true})
+      this.joining=picked.code
+      try { await slot.invoke('join',{code:picked.code,automatic:true}) }
+      finally { this.joining=null }
       if (slot.c!==c || c.room?.code !== picked.code) return
       if (this.rejected) return
       if (!c.me || c.me.piece<0 || c.room.private || this.blocked(picked.code) || signal.aborted) {
@@ -192,6 +198,7 @@ export class Resident {
     } finally {
       this.scanning = false
       if (!signal.aborted && !c.room) this.next = Date.now()+interval
+      slot.changed?.()
     }
   }
 }

@@ -8,6 +8,7 @@ export class Fleet {
     this.slots = new Map()
     this.reminders = new Map()
     this.excluded = new Set()
+    this.interactions = new Map()
     for (const [id,profile] of settings.tabs) this.slots.set(id,new Controller(profile,this))
   }
   occupied(id, except) {
@@ -16,11 +17,40 @@ export class Fleet {
   managed(base,tabId,id) {
     return [...this.slots.values()].some(s=>s.settings.id!==tabId && s.c?.base===base && s.c?.user?.id===id)
   }
+  // Share only short-lived event keys among automated seats on this table.
+  // A direct question goes to the named seat. Manual chat bypasses this.
+  claim(c,kind,key,message) {
+    const room=c.room
+    if (!room) return false
+    const peers=[...this.slots.values()].filter(s=>s.c?.base===c.base && s.c?.room?.code===room.code &&
+      s.c.status==='online' && s.pilot?.active && !s.c.me?.out)
+    if (peers.length<2) return true
+    if (message?.text && !message.sticker && !message.emote) {
+      const named=peers.filter(s=>s.c.me?.name && s.settings.config.readChat && s.settings.config.chatRate &&
+        message.text.includes(s.c.me.name)).sort((a,b)=>b.c.me.name.length-a.c.me.name.length)
+      if (named.length && named[0].c!==c) return false
+    }
+    const now=Date.now()
+    for (const [id,end] of this.interactions) if (end<=now) this.interactions.delete(id)
+    const prefix=c.base+room.code+'/'
+    const id=prefix+kind+'/'+key
+    const gap=prefix+(kind==='advice'?'hint':kind==='reply'?'replyGap':'reaction')
+    if (this.interactions.has(id) || this.interactions.has(gap)) return false
+    this.interactions.set(id,now+60000)
+    this.interactions.set(gap,now+(kind==='advice'?7000:kind==='reply'?1800:4500))
+    return true
+  }
+  roomTaken(c,code) {
+    return [...this.slots.values()].some(s=>s.c && s.c!==c && s.c.base===c.base &&
+      (s.resident.joining===code || s.c.room?.code===code && s.c.me))
+  }
   tabs() {
     return [...this.slots].map(([id,s])=>({
       id,label:s.c?.user?.displayName || s.settings.label,selected:s.selected, connection:s.c?.status||'offline',
       active:!!s.pilot?.active, paused:!!s.pilot?.paused, code:s.c?.room?.code,
-      resident:!!s.resident.enabled, phase:s.c?.room?.game?.phase, provider:s.settings.config.provider
+      resident:!!s.resident.enabled, phase:s.c?.room?.game?.phase, provider:s.settings.config.provider,
+      attention:s.attention(), lastChat:s.c?.chats?.findLast(m=>!m.mine)?.seq,
+      fallback:!!s.pilot?.active && s.pilot.cooldown>Date.now()
     }))
   }
   async invoke(op,args={}) {
@@ -59,5 +89,6 @@ export class Fleet {
   }
   disconnect() {
     for (const slot of this.slots.values()) slot.disconnect()
+    this.interactions.clear()
   }
 }

@@ -5,6 +5,7 @@ import { Pilot, play } from './pilot.mjs'
 import { choices, publicMenu, situation, deadline, publicTrades, receivedTrade } from './choices.mjs'
 import { decide, listModels, emptyUsage, metered } from './model.mjs'
 import { liveBoard } from './menu.mjs'
+import { diceTypes, talents, itemName, rulesFor } from './headless.mjs'
 import { Resident } from './resident.mjs'
 import { Journal } from './journal.mjs'
 import { allowsNoKey, normalizeEndpoint, normalizeProtocol } from './gui/capabilities.js'
@@ -26,6 +27,25 @@ function estates(board,game,player) {
   return groups.filter(group=>group.plots.length)
 }
 
+const diceInfo=new Map(rulesFor().bookEntries().filter(e=>e.kind==='die').map(e=>[e.id,e.summary]))
+
+// Extra display labels stay on the desktop. The model and wire menus only
+// contain their existing numbered choices, never other seats' private data.
+export function desktopMenu(menu,p) {
+  return publicMenu(menu).map((option,index)=>{
+    const cmd=menu[index].cmd
+    if (cmd?.action==='openingRoll') {
+      const [name,description]=talents[p.talents?.[cmd.value]] || ['默认天赋','']
+      const [die,faces]=diceTypes[cmd.item] || [cmd.item,'']
+      option.opening={talent:cmd.value,name,description,die,faces,detail:diceInfo.get(cmd.item)}
+    }
+    if (cmd?.action==='trade') option.group=cmd.nonce?'议价':'发起交易'
+    if (cmd?.action==='use') option.group='使用道具'
+    if (cmd?.action==='changeDie') option.group='更换骰子'
+    return option
+  })
+}
+
 export class Controller {
   constructor(settings,fleet) {
     this.fleet = fleet
@@ -34,16 +54,22 @@ export class Controller {
     this.events = []
     this.session = emptyUsage()
   }
+  changed(kind='view') {
+    this.fleet?.changed?.(this.settings.id,kind)
+  }
   log(text) {
     this.events = [...this.events.slice(-49), { at:Date.now(), text }]
+    this.changed()
   }
   disconnect() {
+    this.testing?.abort()
     this.resident.set(false)
     this.resident.unbind()
     this.pilot?.stop()
     this.c?.close()
     this.c = this.pilot = this.selected = null
     this.events = []
+    this.changed()
   }
   async connect(a,cookie) {
     this.available(a.id)
@@ -52,7 +78,8 @@ export class Controller {
     try { await c.connect() }
     catch (e) { c.close(); throw e }
     finally { this.reserved = null }
-    this.attach(a,c)
+    try { this.attach(a,c) }
+    catch (err) { c.close(); throw err }
   }
   // A connected socket can already have a seat when moving an idle or paused
   // session to a newer client. Do not select another character or rejoin it.
@@ -62,45 +89,80 @@ export class Controller {
     this.disconnect()
     this.c = c
     c.managed = userId=>this.fleet?.managed(c.base,this.settings.id,userId)
+    c.claim = (kind,key,message)=>this.fleet?.claim(c,kind,key,message) ?? true
+    c.on('update',()=>this.changed())
+    c.on('chat',message=>this.changed(message.mine?'view':'chat'))
+    c.on('quality',()=>this.changed())
+    c.on('packet',m=>{
+      if (['invitation','inviteClosed','profile'].includes(m.type)) this.changed()
+    })
+    c.on('activity',()=>this.changed())
     this.resident.bind(c)
     this.selected = a.id
     this.settings.preferred = a.id
     this.settings.persist()
-    c.on('notice', text => this.log(text))
+    const log=text=>{ if (this.c===c) this.log(text) }
+    c.on('notice',log)
     try {
-      c.journal = new Journal(this.settings.dir,c,text=>this.log(text))
+      c.journal = new Journal(this.settings.dir,c,log)
       if (c.room) c.journal.capture()
     }
     catch { this.log('本地复盘或百科暂不可用，请检查记录目录') }
-    this.pilot = new Pilot(c,text => this.log(text),decide,this.session)
+    this.pilot = new Pilot(c,log,decide,this.session)
     this.log('已连接 · '+a.display)
   }
   available(id) {
     if (this.fleet?.occupied(id,this)) throw Error('这个游戏账号已在其他标签登录，请切换到对应标签')
   }
+  attention() {
+    const {c,pilot}=this
+    const g=c?.room?.game
+    if (!c || c.status!=='online') return ''
+    if (!c.room) return [...c.invites.values()].some(x=>x.until>Date.now())?'收到邀请':''
+    if (!g || !c.me || c.me.out || c.room.paused || g.phase==='over' || c.me.auto) return ''
+    if (receivedTrade(c)) return '收到报价'
+    if (!pilot?.active && choices(c,{trades:false}).length) return '待操作'
+    return ''
+  }
   status(ui = false) {
     const { c, pilot, settings:s } = this
     const r = c?.room, g = r?.game, p = c?.me
     const board = g && liveBoard(c)
+    const now = r?.paused && Number.isFinite(r.pausedAt) ? r.pausedAt : c?.now() ?? Date.now()
+    const active = g && g.phase!=='over'
+    const limit = active ? deadline(g) : Infinity
+    const choicesNow = r && (!ui || !pilot?.active) ? choices(c) : []
+    const nextChange = Math.min(...[limit,g?.endsAt && g.endsAt-30000,...(g?.trades || []).map(x=>x.expires)]
+      .filter(at=>Number.isFinite(at) && at>now))
+    const cooldowns = [c?.nextGesture,c?.nextSticker,pilot?.cooldown].filter(t=>Number.isFinite(t) && t>Date.now())
+    const refreshMs=Math.min(r?.paused?Infinity:nextChange-now, ...cooldowns.map(t=>t-Date.now()),
+      ...[...c?.invites.values() || []].filter(i=>i.until>Date.now()).map(i=>i.until-Date.now()))
     const status = {
       connection:c?.status || 'offline', selected:this.selected, player:c?.user?.displayName, resident:this.resident.status(),
-      agent:{active:!!pilot?.active, paused:!!pilot?.paused, provider:s.config.provider, model:s.config.models[s.config.provider],
+      slow:!!(c?.latency>=400), reconnectMs:Math.max(0,(c?.retryAt || 0)-Date.now()),
+      refreshMs:Number.isFinite(refreshMs)?Math.max(1,refreshMs):null,
+      agent:{active:!!pilot?.active, paused:!!pilot?.paused, quiet:!!pilot?.quiet, provider:s.config.provider, model:s.config.models[s.config.provider],
         calls:pilot?.calls || 0, deciding:!!pilot?.job, usage:pilot?.usage || emptyUsage(), session:this.session,
         afterMs:Math.max(0,(pilot?.postUntil || 0)-Date.now()),
-        fallback:!!pilot?.active && pilot.cooldown > Date.now()},
+        fallback:!!pilot?.active && pilot.cooldown > Date.now(),
+        fallbackReason:pilot?.cooldown>Date.now()?pilot.fallbackReason:undefined,
+        retryMs:pilot?.cooldown===Infinity?null:Math.max(0,(pilot?.cooldown || 0)-Date.now())},
       room:r && {
         code:r.code, rev:r.rev, config:r.config, private:r.private, host:r.hostId === c.user.id,
         owner:r.ownerId === c.user.id, seated:!!p, piece:p?.piece, paused:r.paused, pauseReason:r.pauseReason,
         turnUpkeep:g?.phase!=='over' && g?.turnUpkeep>0 ? g.turnUpkeep : undefined,
         rentBoostPct:r.config?.mode==='last' && g?.phase!=='over' && Number.isInteger(g?.rentBoostPct) && g.rentBoostPct>0 ? g.rentBoostPct : undefined,
-        phase:g?.phase || 'lobby', round:g?.round, remainingMs:g && !r.paused ? Math.max(0,deadline(g)-c.now()) : null,
+        phase:g?.phase || 'lobby', round:g?.round, remainingMs:Number.isFinite(limit)?Math.max(0,limit-now):null,
+        mine:p && g ? {position:board?.tiles[p.pos]?.name,talent:talents[p.talent]?.[0],die:diceTypes[p.die]?.[0],
+          hand:(p.items || []).map(id=>itemName(board,id)),rank:g.ranking?.indexOf(p.id)+1 || undefined} : null,
         turn:g && r.players[g.turn]?.name, winners:g?.winners?.map(id=>r.players.find(o=>o.id===id)?.name),
         players:r.players.map((o,i) => ({name:o.name,seat:i+1,pieceName:pieces[o.piece], mine:o === p, piece:o.piece, cash:o.cash, worth:g?.worth?.[o.id],
           online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && r.players[g.turn]===o,
           estates:estates(board,g,o), items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
         card:g?.card && [g.card.title,g.card.prompt,g.card.description], history:g?.log?.slice(-12),
         gestures:gestureMenu(c), canGesture:c.canGesture,
-        canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c), options:publicMenu(choices(c))
+        canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c),
+        options:ui?desktopMenu(choicesNow,p):publicMenu(choicesNow)
       },
       invites:c ? [...c.invites.values()].filter(m => m.until > Date.now()).map(({code,from,watch}) => ({code,from,watch})) : [],
       events:this.events.slice(-12)
@@ -112,6 +174,32 @@ export class Controller {
   async invoke(op, args = {}) {
     if (op === 'status') return this.status()
     if (op === 'view') return this.status(true)
+    if (op === 'chat_view') {
+      const c=this.c
+      const chats=c?.chats.slice(-15) || []
+      return {code:c?.room?.code,rev:c?.room?.rev,selected:this.selected,
+        chats:chats.filter(m=>m.seq>(args.after || 0)),first:chats[0]?.seq}
+    }
+    if (op === 'retry') {
+      this.c?.retry()
+      return {ok:true}
+    }
+    if (op==='cancel_test') {
+      this.testing?.abort()
+      return {ok:true}
+    }
+    if (op==='test') {
+      if (this.testing || this.pilot?.active || this.resident.enabled) throw Error('请先结束当前测试或暂停接管')
+      this.testing=new AbortController()
+      this.changed()
+      try { return await this.execute(op,args) }
+      finally { this.testing=null; this.changed() }
+    }
+    if (op==='quiet') {
+      if (!this.c?.room || this.c.room.code!==args.code || !this.pilot || typeof args.enabled!=='boolean') throw Error('房间已变化')
+      this.pilot.setQuiet(args.enabled)
+      return {ok:true}
+    }
     if (op === 'pieces') {
       const players=this.c?.room?.players || []
       return roster(this.c).map((name,piece)=>({piece,name,seat:players.findIndex(p=>p.piece===piece)+1 || null,
@@ -141,6 +229,7 @@ export class Controller {
         const {idleSeconds,adviceRate} = this.pilot.config
         if (previous.idleSeconds!==idleSeconds) this.pilot.resetIdle()
         if ((!idleSeconds || !adviceRate) && this.pilot.job?.idle) this.pilot.cancelRequest('主动建议或空闲观察已关闭')
+        this.pilot.wake?.()
       }
       if (this.resident.enabled && !this.c?.room) this.resident.next = Date.now()+this.settings.config.scanSeconds*1000
       return this.settings.config
@@ -165,10 +254,26 @@ export class Controller {
       this.pilot?.pause()
       return this.status()
     }
+    // A slow message acknowledgement must not hold the per-seat action lock.
+    if (['say','sticker','emote'].includes(op)) return this.execute(op,args)
+    // A passive hall refresh shares the game's ordered command channel. Let
+    // a player's click follow that read, but never replay a mutation or carry
+    // it across a disconnect or a replacement account.
+    if (this.listing && ['join','resume','create','practice','disconnect'].includes(op)) {
+      const current=this.c
+      await this.listing.catch(()=>{})
+      if (!current || this.c!==current || current.status!=='online') throw Error('连接已变化，请重新选择房间')
+    }
     if (this.busy) throw Error('操作进行中，请稍候')
     this.busy = true
-    try { return await this.execute(op,args) }
-    finally { this.busy = false }
+    try {
+      const task=this.execute(op,args)
+      if (op==='hall' || op==='saves') this.listing=task
+      return await task
+    } finally {
+      this.listing=null
+      this.busy=false
+    }
   }
   async selectFreePiece(c,preferred) {
     const tried=new Set()
@@ -184,7 +289,7 @@ export class Controller {
   }
   async execute(op,a) {
     const { c, settings:s, pilot } = this
-    if (this.resident.enabled && ['configure','login','switch','disconnect','forget','create','resume','auto','test'].includes(op)) {
+    if (this.resident.enabled && ['configure','login','switch','disconnect','forget','create','practice','resume','auto','test'].includes(op)) {
       throw Error('请先关闭常驻模式')
     }
     if (op==='join' && this.resident.enabled && !a.automatic) throw Error('手动加入前请先关闭常驻模式')
@@ -215,11 +320,14 @@ export class Controller {
       case 'forget': {
         this.available(a.id)
         const account = s.account(a.id)
-        if (this.selected === a.id) this.disconnect()
-        let revoked = true
-        try { await logout(account.base,s.cookie(a.id)) } catch { revoked = false }
-        s.forget(a.id)
-        return {revoked}
+        this.reserved=a.id
+        try {
+          if (this.selected === a.id) this.disconnect()
+          let revoked = true
+          try { await logout(account.base,s.cookie(a.id)) } catch { revoked = false }
+          s.forget(a.id)
+          return {revoked}
+        } finally { this.reserved=null }
       }
       case 'configure':
         if (pilot?.active) throw Error('修改配置前请先暂停接管')
@@ -233,16 +341,33 @@ export class Controller {
         const start = Date.now()
         const record = {}
         await metered([this.session],record,()=>decide({...s.config,prompt:'只选 1'},key,'{"选项":[{"choice":1,"label":"掷骰"}]}',1,
-          {chat:false,sticker:false}, AbortSignal.timeout(20000)))
+          {chat:false,sticker:false}, AbortSignal.any([this.testing.signal,AbortSignal.timeout(20000)])))
         return {message:'测试成功 · '+(Date.now()-start)+' ms · '+(record.usage?.total ?? '未返回')+' tokens',usage:record.usage}
       }
     }
     if (!c || c.status !== 'online') throw Error('请先登录或选择已保存账号')
     const r = c.room
+    if (op==='practice') {
+      // Prepare only. The owner explicitly starts the game and any paid pilot.
+      await this.execute('create',{private:true})
+      const code=c.room?.code
+      if (!code || !c.room.private || c.room.hostId!==c.user.id || !c.me || c.me.piece<0) {
+        throw Error('未能完成练习设置，请检查房间和棋子')
+      }
+      await this.execute('rules',{code,rev:c.room.rev,mode:'rounds',rounds:3,seconds:30})
+      await this.execute('fill',{code})
+      return this.status()
+    }
     if (op === 'hall' || op === 'saves') {
-      const {rooms} = await c.command({type:op === 'hall' ? 'hall' : 'list'})
-      return (rooms || []).filter(o => o.phase !== 'over' && (!o.private || o.member))
+      const {rooms,count,limit} = await c.command({type:op === 'hall' ? 'hall' : 'list'})
+      const visible=(rooms || []).filter(o => o.phase !== 'over' && (!o.private || o.member))
         .map(({ownerId,...room}) => room)
+      if (op!=='hall' || !a.capacity) return visible
+      // Private rooms count against capacity even if they are invisible
+      // to this account. Older servers don't report an occupancy figure.
+      const capacity=Number.isSafeInteger(limit) && limit>0 && Number.isSafeInteger(count) && count>=0 && count<=limit ?
+        {count,limit} : null
+      return {rooms:visible,capacity}
     }
     if (['create','join','resume'].includes(op)) {
       if (r) throw Error('请先离开当前房间')
@@ -296,11 +421,14 @@ export class Controller {
       case 'auto':
         pilot.start(s.config, s.modelKey(s.config.provider))
         break
-      case 'act':
+      case 'act': {
         if (pilot.active) throw Error('请先暂停 AI 接管')
         if (a.code !== r.code || !Number.isInteger(a.choice)) throw Error('操作需要房间号、最新 rev 和选项编号')
-        await play(c,a.rev,choices(c)[a.choice-1])
+        const option=choices(c)[a.choice-1]
+        if (a.label!==undefined && a.label!==option?.label) throw Error('选项已变化，请重新选择')
+        await play(c,a.rev,option)
         break
+      }
       case 'observe':
         if (!c.me) throw Error('尚未入座')
         return { code:r.code, rev:r.rev, data:JSON.parse(situation(c,choices(c),s.config.readChat)) }

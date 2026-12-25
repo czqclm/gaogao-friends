@@ -73,6 +73,7 @@ function sliders(config,values) {
 }
 function configFor(raw={}) {
   const cfg=structuredClone(defaults)
+  if ([3,6,12,22].includes(raw.decisionSeconds)) cfg.decisionSeconds=raw.decisionSeconds
   for (const k of ['provider','prompt','readChat','reaction']) if (raw[k]!==undefined) cfg[k]=raw[k]
   for (const [field,initial] of Object.entries({models:{},efforts:{},endpoints:defaultEndpoints,protocols:defaultProtocols})) {
     cfg[field]={...initial,...cfg[field]}
@@ -193,6 +194,10 @@ export class Settings {
     const cfg=structuredClone(this.config)
     if (readChat!=null && typeof readChat!=='boolean') throw Error('聊天设置无效')
     Object.assign(cfg,{provider:p,prompt,readChat:readChat??cfg.readChat})
+    if (values.decisionSeconds!==undefined) {
+      if (![3,6,12,22].includes(values.decisionSeconds)) throw Error('请选择可用的决策等待时间')
+      cfg.decisionSeconds=values.decisionSeconds
+    }
     sliders(cfg,values)
     if (reaction!==undefined) {
       if (!['auto','cheer','tease','off'].includes(reaction)) throw Error('请检查全桌反馈风格')

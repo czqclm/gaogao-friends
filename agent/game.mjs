@@ -70,6 +70,8 @@ export class Game extends EventEmitter {
   get me() { return this.room?.players.find(p => p.id === this.user.id) }
   now() { return Date.now() + this.offset }
   async connect() {
+    if (this.closed) return
+    this.retryAt = 0
     const [{ data },release] = await Promise.all([
       api(this.base,'bootstrap',this.cookie),api(this.base,'version').catch(()=>null)
     ])
@@ -85,7 +87,10 @@ export class Game extends EventEmitter {
       headers:{ Origin:new URL(this.base).origin, Cookie:this.cookie }
     })
     await new Promise((resolve, reject) => {
-      const fail = () => reject(Error('游戏连接失败，请检查服务器或重新登录'))
+      const fail = () => {
+        clearTimeout(timer)
+        reject(Error('游戏连接失败，请检查服务器或重新登录'))
+      }
       const timer = setTimeout(() => { ws.close(); fail() }, 9000)
       ws.onerror = fail
       ws.onclose = fail
@@ -117,40 +122,58 @@ export class Game extends EventEmitter {
         ws.send(JSON.stringify({ type:'ping', nonce:String(Date.now()) }))
       }
     }, 5000)
-    this.status = 'online'
-    this.attempt = 0
+    // Never advertise the old board as playable while resume is in flight.
     if (this.room) {
+      this.restoring = true
       try { await this.command({ type:'resume', code:this.room.code }) }
       catch (err) {
-        if (this.status === 'online') {
+        if (this.ws === ws && !this.closed && ws.readyState===WebSocket.OPEN) {
           this.clearRoom()
           this.emit('notice', '无法返回原房间 · ' + err.message)
         }
-      }
+      } finally { this.restoring = false }
     }
+    if (this.closed || this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+    this.status = 'online'
+    this.attempt = 0
     this.emit('update')
   }
   lost(expired) {
     this.resync = true
     clearInterval(this.heartbeat)
+    clearTimeout(this.timer)
+    this.retryAt = 0
     this.ws = null
+    this.latency = undefined
     this.status = expired ? 'expired' : 'reconnecting'
     this.pending?.(Error('连接中断'))
+    this.interaction?.(Error('连接中断'))
+    if (!expired && !this.closed) {
+      const delay=Math.min(8000, 700 * 2 ** this.attempt++)
+      this.retryAt = Date.now()+delay
+      this.timer = setTimeout(()=>this.retry(),delay)
+    }
     this.emit('update')
-    if (expired || this.closed) return
-    this.timer = setTimeout(() => this.connect().catch(e => {
+  }
+  retry() {
+    if (this.closed || this.status!=='reconnecting' || !this.retryAt) return
+    clearTimeout(this.timer)
+    this.connect().catch(e => {
       if (!this.closed) this.lost(e.status === 401)
-    }), Math.min(8000, 700 * 2 ** this.attempt++))
+    })
+    this.emit('update')
   }
   close() {
     this.closed = true
     clearTimeout(this.timer)
     clearInterval(this.heartbeat)
     this.pending?.(Error('连接已关闭'))
+    this.interaction?.(Error('连接已关闭'))
     this.ws?.close()
     this.status = 'offline'
   }
   clearRoom() {
+    this.interaction?.(Error('已离开原房间'))
     this.room = null
     this.nextGesture = 0
     this.noVoice = null
@@ -161,9 +184,19 @@ export class Game extends EventEmitter {
   }
   receive(m) {
     this.lastSeen = Date.now()
-    if (m.type === 'pong' || m.type === 'voice') return
+    if (m.type === 'voice') return
+    if (m.type === 'pong') {
+      const elapsed = Date.now()-Number(m.nonce)
+      if (Number.isFinite(elapsed) && elapsed>=0 && elapsed<=30000) {
+        const changed = (this.latency>=400)!==(elapsed>=400)
+        this.latency = elapsed
+        if (changed) this.emit('quality')
+      }
+      return
+    }
     if (m.type === 'state') {
-      this.offset = m.now - Date.now()
+      if (Number.isFinite(m.now)) this.offset = m.now - Date.now()
+      if (this.room && this.room.code!==m.room.code) this.clearRoom()
       const events = this.resync ? [] : tableEvents(this.room,m.room,this.board)
       this.resync = false
       this.room = m.room
@@ -183,6 +216,7 @@ export class Game extends EventEmitter {
       this.emit('update')
       if (events.length) this.emit('table',events)
     } else if (m.type === 'left') {
+      if (m.code && m.code!==this.room?.code) return
       this.clearRoom()
       if (m.message) this.emit('notice', m.message)
     } else if (this.room && ((m.type === 'chat' && m.code === this.room.code) ||
@@ -198,6 +232,7 @@ export class Game extends EventEmitter {
       this.chats = [...this.chats.slice(-39), chat]
       this.emit('chat', chat)
     } else if (m.type === 'invitation') {
+      for (const [code,invite] of this.invites) if (invite.until<=Date.now()) this.invites.delete(code)
       this.invites.set(m.code, { ...m, until:Date.now() + m.expiresAt - m.now })
     } else if (m.type === 'inviteClosed') this.invites.delete(m.code)
     else if (m.type === 'profile') this.user = m.user
@@ -207,16 +242,24 @@ export class Game extends EventEmitter {
   // socket. A hall query on the same queue marks the end of a mutation,
   // even if another seat broadcasts a new revision before our own reply.
   async command(cmd) {
-    if (this.pending) throw Error('正在等待上一条操作，请稍后再试')
-    if (this.status !== 'online' || this.ws?.readyState !== WebSocket.OPEN) throw Error('尚未连接游戏')
+    // Cosmetic broadcasts may be dropped on a slow connection. Keep their
+    // acknowledgements off the gameplay queue so a reply never blocks a turn.
+    const social = cmd.type==='chat' || cmd.type==='emote'
+    const channel = social ? 'interaction' : 'pending'
+    if (this[channel]) throw Error(social?'上一条互动正在发送':'正在等待上一条操作，请稍后再试')
+    const resuming = this.restoring && cmd.type==='resume'
+    const previous = resuming && this.room
+    if ((!resuming && this.status !== 'online') || this.ws?.readyState !== WebSocket.OPEN) throw Error('尚未连接游戏')
     const ws = this.ws
     const direct = { hall:'hall', list:'list', chat:'chat', emote:'emote' }[cmd.type]
     return new Promise((resolve, reject) => {
       let failure
       const finish = (error, value) => {
+        if (this[channel]!==finish) return
         clearTimeout(timeout)
         this.off('packet', onPacket)
-        this.pending = null
+        this[channel] = null
+        if (!social) this.emit('ready')
         if (error) reject(error)
         else resolve(value)
       }
@@ -225,16 +268,29 @@ export class Game extends EventEmitter {
           failure = Error(m.error)
           if (direct) finish(failure)
         } else if (m.type === (direct || 'hall')) {
-          if (['chat','emote'].includes(m.type) && m.playerId !== this.user.id) return
-          if (cmd.type==='emote' && (m.item!==cmd.item || (m.code && m.code!==cmd.code))) return
+          // An ordered acknowledgement alone does not make a cached board
+          // safe to act on. A rejected or malformed state may have been lost.
+          if (resuming && !failure && this.room===previous) {
+            finish(Error('尚未收到最新局面，正在重新同步'))
+            ws.close()
+            if (this.ws===ws) this.lost(false)
+            return
+          }
+          if (social && (m.playerId !== this.user.id || (m.code && m.code!==cmd.code))) return
+          if (cmd.type==='emote' && m.item!==cmd.item) return
+          if (cmd.type==='chat' && (cmd.sticker ? m.sticker!==cmd.sticker :
+              m.sticker || m.text!==cmd.text.trim().replace(/\s+/g,' '))) return
           finish(failure, m)
         }
       }
       const timeout = setTimeout(() => {
-        finish(Error('没有收到操作确认，请检查最新状态'))
-        if (cmd.type !== 'emote') ws.close()
-      }, cmd.type === 'emote' ? 2000 : 8500)
-      this.pending = finish
+        finish(Error(social?'未收到互动回执，请先查看聊天记录':'没有收到操作确认，正在重新同步'))
+        if (!social && this.ws===ws) {
+          ws.close()
+          if (this.ws===ws) this.lost(false)
+        }
+      }, social ? 2500 : 8500)
+      this[channel] = finish
       this.on('packet', onPacket)
       try {
         ws.send(JSON.stringify(cmd))
@@ -252,7 +308,7 @@ export class Game extends EventEmitter {
   }
   get canSticker() {
     const p = this.me, room = this.room, g = room?.game
-    return !!(p && g && !room.paused && !p.out && !p.auto && p.piece >= 0 &&
+    return !!(this.status==='online' && p && g && !room.paused && !p.out && !p.auto && p.piece >= 0 &&
       !['opening','order','over'].includes(g.phase) && Date.now() >= (this.nextSticker || 0))
   }
   async chat({ text, sticker }) {

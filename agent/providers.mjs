@@ -36,7 +36,8 @@ async function send(transport,url,headers,signal,body) {
     signal.throwIfAborted()
   } catch {
     // Never propagate arbitrary network errors, response bodies or URLs into the UI.
-    if (signal.aborted) throw Error(body ? '模型响应超时' : '获取模型列表超时')
+    if (signal.aborted) throw Object.assign(Error(body ? '模型响应超时' : '获取模型列表超时'),
+      {usage:tokenUsage(data?.usage ?? data?.usageMetadata)})
     if (response && !response.ok) throw apiError(response.status,null)
     if (response) throw Error('模型服务没有返回有效 JSON')
     throw Error(body ? '无法连接模型服务' : '无法获取模型列表，可手动输入模型名')

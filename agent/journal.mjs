@@ -1,3 +1,4 @@
+import { lastSnapshot, ReviewTimeline } from './timeline.mjs'
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -99,7 +100,9 @@ export class Journal {
     const {updates,release:latest} = rulesFor(this.c)
     const code = this.recent[0]?.code
     const review = /^[A-Z0-9]{6}$/.test(code) ? {code,text:read(join(this.dir,code+'.md'),'').split('[本局事件]')[0].trim()} : undefined
-    return {path:this.dir,notes:this.notes,review,entries:this.book.size,edition:latest.edition,version:latest.version,
+    const history=this.recent.slice(0,40).map(({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis})=>
+      ({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis}))
+    return {path:this.dir,notes:this.notes,review,history,entries:this.book.size,edition:latest.edition,version:latest.version,
       server:this.c.release?.version,updates:updates.slice(0,6).map(e=>({title:e.title,number:e.id,detail:e.changes[0]}))}
   }
   opening(talent,die) {
@@ -121,6 +124,7 @@ export class Journal {
     return {百科:rules,经验:compact([...new Set([learned,...relevant.slice(0,1),...lines].filter(Boolean))].slice(0,3).join(' '),260) || undefined}
   }
   write(row) {
+    this.timeline?.add(row)
     try {
       appendFileSync(this.file,JSON.stringify(row)+'\n',{mode:0o600})
     } catch { this.log('无法写入本地对局记录，请检查可用空间') }
@@ -142,18 +146,15 @@ export class Journal {
     this.cursor = this.propertyCursor = 0
     this.revision = -1
     this.metrics = {income:0,rent:0,largest:0,parcel:0,tricks:0,defense:0}
-    if (existsSync(this.file) && !this.done) {
-      const rows = read(this.file,'').trim().split('\n')
-      for (let i=rows.length-1;i>=0;i--) {
-        let row
-        try { row = JSON.parse(rows[i]) } catch { continue }
-        if (row.cursor == null) continue
-        this.cursor = row.cursor
-        this.propertyCursor = row.propertyCursor
-        this.revision = row.rev
-        this.metrics = row.metrics
-        break
-      }
+    const resume=existsSync(this.file)
+    this.timeline=resume ? null : new ReviewTimeline()
+    if (resume && !this.done) {
+      const row=lastSnapshot(this.file)
+      if (!row) return
+      this.cursor=row.cursor
+      this.propertyCursor=row.propertyCursor ?? 0
+      this.revision=row.rev
+      this.metrics={...this.metrics,...row.metrics}
     }
   }
   capture() {
@@ -196,47 +197,22 @@ export class Journal {
   reviewInput() {
     const row = this.recent[0]
     if (!this.done || !row || row.code!==this.code || row.forced || row.analysis) return
-    // Only read this room's seat-labelled game snapshots. A round transition
-    // includes the previous player's settlement, before the next player acts.
-    const rounds = []
-    for (const line of read(this.file,'').split('\n')) {
-      let frame
-      try { frame=JSON.parse(line) } catch { continue }
-      if (frame.action?.action==='trade' && frame.pricing && frame.status==='已执行' && rounds.length) {
-        const {建议补差,实际补差,价格风险}=frame.pricing
-        const action=frame.action.item==='accept'?'接受报价':'发出报价'
-        rounds.at(-1).主要事件.push(action+'，补差 '+实际补差+'，建议 '+建议补差+(价格风险?'，偏差超过 20%':''))
-      }
-      const {round,players,me,logs}=frame
-      const worth=players?.[me-1]?.[3]
-      if (!round || !Number.isFinite(worth)) continue
-      const rivals=players.filter((p,i)=>i!==me-1 && Number.isFinite(p[3])).map(p=>p[3])
-      const gap=rivals.length ? worth-Math.max(...rivals) : 0
-      const start=()=>({轮:round,起始净资产:worth,净资产:worth,领先差:gap,最低领先差:gap,最高领先差:gap,主要事件:[]})
-      if (!rounds.length) rounds.push(start())
-      const current=rounds.at(-1)
-      const delta=worth-current.净资产
-      current.净资产=worth
-      current.最低领先差=Math.min(current.最低领先差,gap)
-      current.最高领先差=Math.max(current.最高领先差,gap)
-      current.领先差=gap
-      for (const event of logs || []) {
-        if (!event.includes('第'+me+'席') || /开局掷出|位行动|https?:|sk-|#key=/i.test(event)) continue
-        current.主要事件.push(compact(event.replaceAll('（快速通行）','（按剩余步数自动快速通行）'),80))
-      }
-      if (delta) current.主要事件.push('本次结算净资产'+(delta>0?'+':'')+delta+'，领先差'+gap)
-      if (current.轮!==round) rounds.push(start())
-    }
-    if (!rounds.length) return
-    const ranked=rounds.map((r,i)=>{
-      const prev=rounds[i-1]
-      const weight=Math.abs(r.净资产-r.起始净资产)+r.最高领先差-r.最低领先差+Math.abs(r.领先差-(prev?.领先差??0))
-      return {r,weight:!prev || r===rounds.at(-1) ? Infinity : weight}
-    })
-    const selected=ranked.sort((a,b)=>b.weight-a.weight).slice(0,6).map(e=>e.r).sort((a,b)=>a.轮-b.轮)
+    const selected=this.timeline?.selected()
+    if (!selected?.length) return
     return {我的席位:this.c.room.players.findIndex(p=>p.id===this.c.me.id)+1,模式:modeTitle(this.c.room.config),总轮数:row.rounds,
       获胜:row.won,终局净资产:row.worth,收租:row.income,付租:row.rent,
-      关键轮次:selected.map(r=>({...r,主要事件:compact(r.主要事件.slice(-12).join('；'),360)}))}
+      关键轮次:selected}
+  }
+  async prepareReview(signal) {
+    // A restored game may span earlier app sessions. Stream the old timeline
+    // only if a model review is requested, without blocking other players.
+    const file=this.file
+    if (!this.timeline && this.done && file && this.code && this.recent[0]?.code===this.code && !this.recent[0].analysis && !this.recent[0].forced) {
+      const timeline=await ReviewTimeline.fromFile(file,signal)
+      if (file!==this.file || signal?.aborted) return
+      this.timeline=timeline
+    }
+    return this.reviewInput()
   }
   saveAnalysis(code,analysis) {
     const row=this.recent[0]

@@ -92,11 +92,11 @@ export async function download(dir,info,progress,request=fetchAsset) {
   } finally { await rm(tmp,{force:true}) }
 }
 export class Updater {
-  constructor({version,automatic,dir,enabled,install,load=publishedRelease,get=download}) {
-    Object.assign(this,{dir,enabled,install,load,get})
+  constructor({version,automatic,dir,enabled,install,load=publishedRelease,get=download,notify}) {
+    Object.assign(this,{dir,enabled,install,load,get,notify})
     this.state={version,automatic,stage:'idle',percent:0,message:''}
   }
-  set(stage,message='') { Object.assign(this.state,{stage,message}); return this.state }
+  set(stage,message='') { Object.assign(this.state,{stage,message}); this.notify?.(); return this.state }
   async check() {
     const s=this.state
     if (!this.enabled) return this.set('idle','开发模式不安装更新')
@@ -117,7 +117,9 @@ export class Updater {
       s.percent=0
       this.set('downloading')
       try {
-        this.file=await this.get(this.dir,this.info,n=>{s.percent=n})
+        this.file=await this.get(this.dir,this.info,n=>{
+          if (s.percent!==n) { s.percent=n; this.notify?.() }
+        })
         return this.set('ready',s.automatic?'下次空闲退出时自动安装，也可以现在重启。':'校验完成，可安装并重启。')
       } catch { return this.set('error','下载或 SHA-256 校验失败，未安装更新') }
     }

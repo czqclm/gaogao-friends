@@ -10,6 +10,16 @@ export function setupUpdates(hasPlayers) {
   let current = {}, running = false, sequence = 0
   function render(data) {
     current = data
+    if (data.preview) {
+      $('updateBadge').textContent='体验版'
+      $('currentVersion').textContent='基于 v'+data.version
+      $('updateTitle').textContent='本地体验版'
+      $('updateStage').textContent='体验版使用独立的数据目录'
+      $('updateMessage').textContent='账号、密钥、设置和复盘与正式版分开保存。体验版不会自动更新。'
+      $('autoUpdate').parentElement.hidden=$('autoHelp').hidden=$('checkUpdate').parentElement.hidden=true
+      $('updates').title='关于体验版'
+      return
+    }
     const {stage,version,latest,message,automatic,percent} = data
     const ready = stage==='ready', available = stage==='available', downloading = stage==='downloading'
     const busy = ['checking','installing','downloading'].includes(stage)

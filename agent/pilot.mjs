@@ -9,6 +9,12 @@ const autoChoices = c => choices(c,{manual:false})
 const transitions=new Set(['order','moving','chance','result'])
 const sharedDecisions=new Set(['opening','ballot'])
 const settleMs=550
+// Use the shortest relevant game deadline, including the offer countdown.
+// Reserve delivery time, with more margin on high-latency connections.
+export function actionBudget(c,config,due) {
+  const reserve=Math.max(1100,Math.min(3500,(c.latency || 0)*2+400))
+  return Math.min((config.decisionSeconds ?? 6)*1000,due-c.now()-reserve)
+}
 const chatRate = config => config.chatRate ?? (config.chat===false ? 0 : 65)
 const stickerRate = config => config.stickerRate ?? (config.sticker===false ? 0 : 15)
 const draw = (rate,random) => rate>=100 || rate>0 && random()*100<rate
@@ -54,17 +60,19 @@ export class Pilot {
     this.random = random
     this.active = this.paused = false
     this.resetRoom()
+    c.on('ready',()=>this.wake())
     c.on('chat', m => {
       // An input arriving during inference must survive completion of that call.
-      if (this.active && this.config.readChat && !m.mine && !m.bot &&
+      if (this.active && !this.quiet && this.config.readChat && !m.mine && !m.bot &&
           (chatRate(this.config)>0 || stickerRate(this.config)>0)) {
         this.inbox = m
         if (this.job?.idle) this.cancelRequest('优先回应刚收到的玩家消息')
         this.resetIdle()
+        this.wake()
       }
     })
     c.on('table', events => {
-      if (!this.active || this.config.reaction === 'off' || !(chatRate(this.config)>0 || stickerRate(this.config)>0)) return
+      if (!this.active || this.quiet || this.config.reaction === 'off' || !(chatRate(this.config)>0 || stickerRate(this.config)>0)) return
       const now = Date.now()
       for (const event of events) {
         if (!event.priority) continue
@@ -75,6 +83,7 @@ export class Pilot {
           this.focus = {...event,ready:now+500,until:now+18000}
         }
       }
+      if (this.focus) this.wake(500)
     })
     c.on('update', () => {
       const g = c.room?.game
@@ -95,11 +104,12 @@ export class Pilot {
         }
         if (c.status !== 'online') this.cancelRequest('连接中断')
       } else if (c.status !== 'online' || c.room.paused) {
-        this.focus = null
+        this.focus = this.inbox = null
         this.cancelRequest(c.room.paused?'对局暂停':'连接中断')
       } else if (this.job && this.job.rev !== c.room.rev && (this.job.action || this.job.idle || autoChoices(c).length)) {
         this.cancelRequest('局面已更新，需要重新判断')
       }
+      this.wake()
     })
   }
   resetIdle() {
@@ -117,7 +127,9 @@ export class Pilot {
     this.nextTalk = this.nextSticker = this.nextReply = 0
     this.nextAdvice = 0
     this.consideredAdvice = null
+    this.quiet = false
     this.revisionSince=Date.now()
+    this.lastMove=0
     this.done = null
     this.greeted = false
     this.postUntil = 0
@@ -126,6 +138,19 @@ export class Pilot {
     this.resetIdle()
   }
   get calls() { return this.usage.calls }
+  setQuiet(enabled) {
+    this.quiet=enabled
+    if (enabled) {
+      this.inbox=this.focus=null
+      this.greet=false
+      // Revoke a pending comment without losing the move attached to it.
+      if (this.job?.action) this.job.muted=true
+      else if (!this.job?.review) this.cancelRequest('本局已暂停自动互动')
+    }
+    this.resetIdle()
+    this.wake()
+    this.c.emit('activity')
+  }
   cancelRequest(note) {
     if (!this.job || this.job.signal.aborted) return
     this.job.interruption=note
@@ -140,6 +165,7 @@ export class Pilot {
     record.purpose=purpose
     const group=room.byPurpose[purpose] ??= {...emptyUsage(),cancelled:0}
     try {
+      this.c.emit('activity')
       return await metered([room,this.session,group],record,execute)
     } finally {
       if (job.signal.aborted) {
@@ -161,21 +187,60 @@ export class Pilot {
     this.key = key
     this.active = true
     this.errors = this.cooldown = this.retryAt = 0
+    this.fallbackReason = ''
     this.retry = null
-    this.greet = !c.room.game && chatRate(config)>0 && !this.greeted && !this.paused
+    this.greet = !this.quiet && !c.room.game && chatRate(config)>0 && !this.greeted && !this.paused
     this.log((this.paused?'已恢复接管 · ':'已接管 · ') + (config.models[config.provider] || '本地策略'))
     this.paused = false
-    this.timer = setInterval(() => this.tick().catch(e => {
-      this.log('决策异常 · ' + e.message)
-      this.retryAt = Date.now()+1500
-    }), 260)
+    this.wake()
+  }
+  // State changes wake the pilot immediately. In quiet rooms only scheduled
+  // observations, retries and post-game work need a timer.
+  wake(delay=45) {
+    if (!this.active || this.c.status!=='online' || this.c.room?.paused) return
+    const now=Date.now()
+    const at=Math.max(now+delay,this.retryAt,this.lastMove+210)
+    if (this.timer && this.wakeAt<=at) return
+    clearTimeout(this.timer)
+    this.wakeAt=at
+    this.timer=setTimeout(()=>{
+      this.timer=null
+      this.tick().catch(e=>{
+        this.log('决策异常 · ' + e.message)
+        this.retryAt = Date.now()+1500
+      }).finally(()=>this.scheduleNext())
+    },Math.max(1,at-now))
+  }
+  scheduleNext() {
+    const {c,config}=this
+    if (!this.active || c.status!=='online' || !c.me || c.room.paused) return
+    const now=Date.now(), g=c.room.game
+    if (this.retryAt>now) this.wake(this.retryAt-now)
+    if (this.postUntil && !this.job) {
+      const at=this.reviewed?this.postUntil:this.postUntil-29000
+      this.wake(Math.max(50,at-now))
+      return
+    }
+    if (this.job || c.pending || c.me.out) return
+    if (sharedDecisions.has(g?.phase) && this.revisionSince+settleMs>now) this.wake(this.revisionSince+settleMs-now)
+    if (this.quiet) return
+    if (this.inbox || this.focus || this.greet && !g) {
+      const talk=chatRate(config)?this.nextTalk:Infinity
+      const sticker=stickerRate(config) && c.canSticker?this.nextSticker:Infinity
+      const at=Math.max(this.nextReply,Math.min(talk,sticker),this.focus?.ready || 0)
+      if (Number.isFinite(at)) this.wake(Math.max(500,at-now))
+    }
+    if (g && config.idleSeconds && config.adviceRate && !transitions.has(g.phase) && !sharedDecisions.has(g.phase)) {
+      this.wake(Math.max(1000,this.nextScan-now,this.nextAdvice-now))
+    }
   }
   pause() {
     if (this.active) this.stop('已暂停接管，可手动操作',true)
   }
   stop(reason = '已停止接管', paused = false) {
     if (!this.active && !this.paused) return
-    clearInterval(this.timer)
+    clearTimeout(this.timer)
+    this.timer=null
     this.active = false
     this.paused = paused
     this.inbox = null
@@ -198,9 +263,10 @@ export class Pilot {
       else if (!this.reviewed) await this.review()
       return
     }
-    if (c.me.out) return
+    if (c.me.out || c.me.auto || !c.me.online) return
     const config = this.config, rev = r.rev
     const options = this.done === rev ? [] : autoChoices(c)
+    // The deadline on an optional trade must never expire a normal move.
     const due = Math.min(deadline(g),options[0]?.expires ?? Infinity)
     // Debounce simultaneous opening selections, never urgent defenses.
     // During animation/settlement retain the latest question and best
@@ -209,16 +275,16 @@ export class Pilot {
         now-this.revisionSince<settleMs) return
     if (!options.length && (transitions.has(g?.phase) || sharedDecisions.has(g?.phase))) return
     if (!chatRate(config) && !stickerRate(config)) this.inbox = this.focus = null
-    const mayTalk = chatRate(config)>0 && now >= this.nextTalk
-    const maySticker = stickerRate(config)>0 && c.canSticker && now >= this.nextSticker
+    const mayTalk = !this.quiet && !c.interaction && chatRate(config)>0 && now >= this.nextTalk
+    const maySticker = !this.quiet && !c.interaction && stickerRate(config)>0 && c.canSticker && now >= this.nextSticker
     const incoming = this.inbox
-    const respond = incoming && now >= this.nextReply && (mayTalk || maySticker)
+    const respond = options.length!==1 && incoming && now >= this.nextReply && (mayTalk || maySticker)
     const greet = this.greet && !g && mayTalk
     if (this.focus && now > this.focus.until) this.focus = null
     let focus = !respond && (mayTalk || maySticker) && now >= this.nextReply && this.focus &&
       (now >= this.focus.ready || options.length) ? this.focus : null
     let idle
-    if (!options.length && !respond && !greet && g && config.idleSeconds && config.adviceRate &&
+    if (!options.length && !respond && !greet && !this.quiet && !c.interaction && g && config.idleSeconds && config.adviceRate &&
         now >= this.nextScan && now >= this.nextAdvice && !this.inbox) {
       this.nextScan = now+config.idleSeconds*1000
       const waiting=observeWait(c,this.quietSince)
@@ -226,7 +292,7 @@ export class Pilot {
         const key=adviceKey(g,waiting)
         if (this.consideredAdvice!==key) {
           this.consideredAdvice=key
-          if (draw(config.adviceRate,this.random)) {
+          if (draw(config.adviceRate,this.random) && c.claim?.('advice',key)!==false) {
             idle=waiting
             focus=null
           }
@@ -241,8 +307,17 @@ export class Pilot {
     }
     // Advice is a separate opt-in channel. Sampling chatRate again here
     // would silently multiply the two probabilities and mute hints at 0.
-    const chat = !!idle || (mayTalk && shouldTalk(config,this.random))
-    const sticker = !idle && maySticker && draw(stickerRate(config),this.random)
+    let chat = !!idle || (mayTalk && shouldTalk(config,this.random))
+    let sticker = !idle && maySticker && draw(stickerRate(config),this.random)
+    if (!idle && (chat || sticker) && c.claim && (respond || focus || greet)) {
+      const claimed=respond ? c.claim('reply',incoming.at,incoming) :
+        focus ? c.claim('event',focus.rev ?? rev) : c.claim('greet','lobby')
+      if (!claimed) {
+        chat=sticker=false
+        if (respond) this.inbox=null
+        if (focus) this.focus=focus=null
+      }
+    }
     if (!options.length && !chat && !sticker) {
       if (respond) this.inbox = null
       if (focus) this.focus = null
@@ -261,13 +336,14 @@ export class Pilot {
     job.action = !!options.length
     const current = () => this.active && this.job === job && c.room?.code === r.code && !c.room.paused && c.status === 'online'
     const valid = () => current() && !this.postUntil && !job.signal.aborted &&
-      (!job.action && !idle || r === c.room) && (!idle || this.config.idleSeconds>0 && this.config.adviceRate>0 && deadline(g)>c.now()+300)
+      (!job.action && !idle || rev===c.room.rev) && (!idle || this.config.idleSeconds>0 && this.config.adviceRate>0 && deadline(g)>c.now()+300)
     try {
-      const budget = idle ? Math.min(8500,deadline(g)-c.now()-500) : job.action ? Math.min(22000, due - c.now() - 1100) : 6500
+      const budget = idle ? Math.min(6000,deadline(g)-c.now()-500) : job.action ?
+        actionBudget(c,config,Math.min(due,...options.map(o=>o.expires ?? Infinity))) : 5000
       // A forced action, ordinary landing, or simple sticker can be
       // handled locally. Preserve high-impact events and real questions.
       const directTip=idle && quickHint(idle)
-      const modelSocial = chat && (respond || greet || (focus?.priority>=4 && !options.length))
+      const modelSocial = !options.length && chat && (respond || greet || focus?.priority>=4)
       const useModel = config.provider !== 'local' && now >= this.cooldown && budget > 600 && this.retry !== rev &&
         (options.length>1 || (idle ? !directTip && budget>=2000 : modelSocial))
       let response
@@ -286,13 +362,14 @@ export class Pilot {
           if (!valid()) return
           this.errors++
           record.fallback = e.message
+          this.fallbackReason=e.message
           record.source = '本地接替'
           this.log(e.message + '，改用本地策略')
           if ([400,401,402,403,404].includes(e.status)) {
             this.cooldown = Infinity
             this.log('请暂停接管，检查模型和密钥后恢复')
-          } else if (idle && !e.status && timer.aborted) {
-            // A slow hint must not force the next live move into fallback.
+          } else if (!job.action && !e.status && timer.aborted) {
+            // A slow social request must not force the next move into fallback.
             this.nextAdvice = Date.now()+7000
             this.errors--
           } else {
@@ -307,6 +384,12 @@ export class Pilot {
       }
       if (!valid() || c.pending) return
       let entry = response ? options[response.choice-1] : localChoice(options)
+      if (entry?.expires<=c.now() && c.now()<due) {
+        entry=localChoice(options.filter(o=>o.cmd?.action!=='trade'))
+        response=null
+        record.source='本地接替'
+        record.fallback='交易时间已结束'
+      }
       if (this.retry === rev) entry = options.find(o => ['roll','skip','keep'].includes(o.cmd?.action)) || entry
       record.reason = response ? response.reason || '模型未提供简述。' : explainLocal(options,entry)
       if (entry) {
@@ -320,6 +403,7 @@ export class Pilot {
         record.action = entry.label
         record.status = '提交中'
         try {
+          if (entry.cmd) this.lastMove=Date.now()
           await play(c,rev,entry)
           if (this.code === r.code) this.done = rev
           record.status = entry.cmd ? '已执行' : '已等待'
@@ -338,7 +422,7 @@ export class Pilot {
       }
       // A committed action advances rev, but pausing or switching seats still
       // invalidates the social part of that decision.
-      if (!current() || this.postUntil || c.pending) return
+      if (!current() || this.postUntil || c.pending || job.muted || this.quiet && !entry) return
       let text = response?.text, icon = response?.sticker
       if (text) text = seatNames(r,text)
       if (idle) {
@@ -373,11 +457,15 @@ export class Pilot {
       if (respond || focus) this.nextReply = Date.now()+3500
       // A live slider change may revoke permission during model latency.
       const speak = chat && text && (idle ? valid() : chatRate(this.config)>0)
-      if (speak || sticker && stickerRate(this.config)>0 && icon && c.canSticker) {
+      if (!this.quiet && (speak || sticker && stickerRate(this.config)>0 && icon && c.canSticker)) {
         this.nextTalk = Date.now()+10000
         this.nextSticker = Date.now()+6500
         try {
+          // The command has its own receipt. A new turn may now start even
+          // when the server drops this nonessential broadcast.
+          this.job=null
           await c.chat(speak ? {text} : {sticker:icon})
+          if (this.code!==r.code) return
           if (idle) {
             this.nextAdvice = Date.now()+7000
             this.focus = null
@@ -394,7 +482,11 @@ export class Pilot {
       if (record.status === '决策中') record.status = '已取消'
       record.elapsed = Date.now()-now
       c.journal?.decision(record)
-      if (this.job === job) this.job = null
+      if (this.job === job) {
+        this.job = null
+        if (job.signal.aborted && c.room?.rev!==rev) this.wake()
+      }
+      c.emit('activity')
     }
   }
   async review() {
@@ -402,16 +494,25 @@ export class Pilot {
     const {c,config} = this
     const budget = Math.min(16000,this.postUntil-Date.now()-500)
     if (!c.journal || config.provider==='local' || Date.now()<this.cooldown || budget<1000) return
-    const input = c.journal.reviewInput()
-    if (!input) return
-    const r=c.room, model=config.models[config.provider]
+    const r=c.room, model=config.models[config.provider], job=this.job=new AbortController()
+    job.review=true
+    const signal=AbortSignal.any([job.signal,AbortSignal.timeout(budget)])
+    let input
+    try {
+      input=await c.journal.prepareReview(signal)
+    } catch {
+      if (!job.signal.aborted) this.log('无法读取完整的复盘记录，已保留本地小结')
+    }
+    if (!input || signal.aborted || !this.active || this.job!==job || c.room?.code!==r.code) {
+      if (this.job===job) this.job=null
+      return
+    }
     const record = {id:++this.serial,code:r.code,at:Date.now(),rev:r.rev,round:r.game.round,phase:'over',
       trigger:'模型复盘',source:model,model,effort:config.efforts[config.provider],context:{...input,选项:[]},status:'决策中'}
     this.records = [record,...this.records.slice(0,29)]
-    const job = this.job = new AbortController()
     try {
       const response = await this.request(job,record,()=>this.ask(config,this.key,JSON.stringify(input),0,
-        {chat:false,sticker:false,task:'review'},AbortSignal.any([job.signal,AbortSignal.timeout(budget)])))
+        {chat:false,sticker:false,task:'review'},signal))
       if (job.signal.aborted || !this.active || c.room?.code!==r.code || Date.now()>=this.postUntil) {
         record.status='已取消'
         return
@@ -427,12 +528,13 @@ export class Pilot {
       record.elapsed=Date.now()-record.at
       c.journal.decision(record)
       if (this.job===job) this.job=null
+      c.emit('activity')
     }
   }
   async finish() {
     const c = this.c, r = c.room, config = this.config
     this.summarized = true
-    if (!shouldTalk(config,this.random)) return
+    if (this.quiet || !shouldTalk(config,this.random) || c.claim?.('finish','over')===false) return
     const state = situation(c,[],false)
     const record = {id:++this.serial,code:r.code,at:Date.now(),rev:r.rev,round:r.game.round,phase:'over',
       trigger:'赛后感言',source:'本地策略',context:JSON.parse(state),status:'决策中'}
@@ -468,6 +570,7 @@ export class Pilot {
       record.elapsed = Date.now()-record.at
       c.journal?.decision(record)
       if (this.job === job) this.job = null
+      c.emit('activity')
     }
   }
 }

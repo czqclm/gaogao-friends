@@ -20,6 +20,17 @@ function view(t, invoke) {
 
 const initial = {version:'1.0.0',automatic:true,stage:'idle'}
 const next = {...initial,latest:'1.1.0',stage:'available'}
+test('the isolated preview explains its data directory and hides release controls',t=>{
+  const {dom,render,players}=view(t,()=>assert.fail('preview contacted update service'))
+  players.busy=true
+  dom.autoUpdate.parentElement={}
+  dom.checkUpdate.parentElement={}
+  render({...initial,automatic:false,preview:true})
+  assert.equal(dom.updateBadge.textContent,'体验版')
+  assert.match(dom.updateMessage.textContent,/分开保存/)
+  assert(dom.autoUpdate.parentElement.hidden && dom.checkUpdate.parentElement.hidden)
+})
+
 test('automatic downloads show progress before the check resolves, and defer installation while playing', async t=>{
   const check=Promise.withResolvers()
   const calls=[]
