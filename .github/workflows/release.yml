@@ -14,7 +14,7 @@ jobs:
         include:
           - { runner: ubuntu-24.04, platform: linux, arch: x64, target: AppImage, file: Linux-x64.AppImage }
           - { runner: windows-2025, platform: win, arch: x64, target: nsis, file: Windows-x64.exe }
-          - { runner: macos-15, platform: mac, arch: arm64, target: zip, file: macOS-arm64.zip }
+          - { runner: macos-26, platform: mac, arch: arm64, target: zip, file: macOS-arm64.zip }
           - { runner: macos-15-intel, platform: mac, arch: x64, target: zip, file: macOS-x64.zip }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
