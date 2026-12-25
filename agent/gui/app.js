@@ -26,7 +26,7 @@ function attr(field,key,value) {
 }
 const phase = {lobby:'准备中',paused:'已暂停',playing:'进行中',opening:'选择天赋与骰子',order:'开局排序',roll:'准备掷骰',ballot:'全员投票',
   moving:'移动中',path:'选择路线',chance:'机遇卡',chanceChoice:'机遇选择',challenge:'挑战卡',prize:'挑战奖励',buy:'买地',buyout:'收购',
-  upgrade:'升级',shop:'商店',auction:'拍卖',defense:'防御',jailed:'停留',result:'事件结算',over:'已结算'}
+  upgrade:'升级',shop:'商店',auction:'拍卖',defense:'防御',jailed:'停留',liquidate:'紧急变卖',settle:'决胜结算',result:'事件结算',over:'已结算'}
 const pauseReasons={offline:'等待离线玩家重连',manual:'房主暂停了对局',away:'等待房主恢复对局'}
 const styles = [
   '重视现金流，保留至少 600 金币。优先集齐同城第三块地，再升级高租金地块。说话礼貌简短。',
@@ -317,6 +317,17 @@ async function changeTab(id,remove=false) {
   }
 }
 let reviewRows=[], journalRequest=0, scrollToReview=false
+function reviewBill(closing) {
+  const rows=closing?.轮末账单
+  if (!rows?.length) return ''
+  const rolls=rows.filter(x=>x.双骰?.length).map(x=>'第 '+x.席位+' 席加掷 '+x.双骰.map(pair=>pair.join(' + ')).join('，'))
+  return '<details class="review-bill"><summary>决胜账单 · '+esc(closing.判胜依据)+'</summary>'+
+    '<small>每人应交 '+esc(amount(closing.本轮生活费))+' 金币，现金和净资产均取扣费前数值。</small>'+
+    '<div><table><thead><tr><th>席位</th><th>现金</th><th>净资产</th><th>实收租金</th><th>实付</th></tr></thead><tbody>'+
+    rows.map(x=>'<tr><th scope="row">第 '+esc(x.席位)+' 席</th>'+
+      [x.扣费前现金,x.扣费前净资产,x.实收租金,x.实付].map(n=>'<td>'+esc(amount(n))+'</td>').join('')+'</tr>').join('')+
+    '</tbody></table></div>'+rolls.map(x=>'<p>'+esc(x)+'</p>').join('')+'</details>'
+}
 function renderReview(index) {
   const row=reviewRows[index]
   if (!row) return
@@ -325,7 +336,7 @@ function renderReview(index) {
   const total=(name,n)=>'<div><small>'+name+'</small><strong>'+esc(Number.isFinite(n)?amount(n):'—')+'</strong></div>'
   update('reviewDetail','<div class="metrics">'+total('净资产',row.worth)+total('地产',row.plots)+total('收租',row.income)+total('付租',row.rent)+'</div>'+
     (a?section('胜负转折',a.turningPoint)+section('有效打法',a.strategy)+section('改进空间',a.improvement)+section('下一局',a.lesson):
-      section('本地小结',row.tip))+'<small>'+esc(modes[row.mode] || '对局')+' · 成功防御 '+amount(row.defense)+' 次</small>')
+      section('本地小结',row.tip))+reviewBill(row.closing)+'<small>'+esc(modes[row.mode] || '对局')+' · 成功防御 '+amount(row.defense)+' 次</small>')
 }
 async function loadJournal() {
   if (!$('journal').open || !state.selected) return
@@ -787,7 +798,7 @@ function renderGestures(r) {
   if (!items.length || r.phase==='over') return update('gestures','')
   const me=r.players.find(p=>p.mine)
   const hint=r.canGesture?'点击发给同桌':r.paused?'游戏已暂停':me?.out?'本局已出局':me?.auto?'托管中':
-    me?.current?'等其他玩家行动时可用':['opening','order','auction','ballot'].includes(r.phase)?'当前阶段暂不可用':'请稍候'
+    me?.current?'等其他玩家行动时可用':['opening','order','auction','ballot','settle'].includes(r.phase)?'当前阶段暂不可用':'请稍候'
   const cards=items.map(({item,label})=>{
     const special=item==='signature', title=esc((special?'招牌动作 · ':'')+label)
     return '<button type="button" data-op="emote" data-value="'+esc(item)+'" aria-label="'+title+'" title="'+title+'">'+
@@ -971,7 +982,7 @@ function renderRoom(r,prev) {
   setText('roomTitle',(r.private?'私房 ':'房间 ')+r.code)
   setText('round',lobby ? r.players.length+'/8 席' : '第 '+r.round+' 轮')
   flag($('upkeep'),'hidden',!r.turnUpkeep)
-  setText('upkeep',r.turnUpkeep?'生活费 −'+r.turnUpkeep.toLocaleString('zh-CN'):'')
+  setText('upkeep',r.turnUpkeep?(r.sharedFee?'轮末生活费 −':'生活费 −')+r.turnUpkeep.toLocaleString('zh-CN'):'')
   flag($('rentBoost'),'hidden',!r.rentBoostPct)
   setText('rentBoost',r.rentBoostPct?'租金 +'+r.rentBoostPct+'%':'')
   const editable=lobby && r.host && me && r.players.some(p=>p.bot)
@@ -990,10 +1001,11 @@ function renderRoom(r,prev) {
       '<small>'+state.pieces.length+' 款</small><span class="spacer"></span>'+controls+'</div>'+pieceGrid(target.piece,r)
     stage+='<p>'+(editing?'正在替人机选角，不会更改你的首选。':'手动选角会更新下局首选。')+'</p>'
   } else if (!lobby) {
-    const collective=['opening','ballot','auction'].includes(r.phase)
+    const collective=['opening','ballot','auction','settle'].includes(r.phase)
     const actor=collective?'全桌':me?.current?'轮到你':esc(r.turn || '等待行动')
     stage += '<b>'+(!online?'正在同步牌桌，操作已暂停':r.paused?esc(pauseReasons[r.pauseReason] || '游戏已暂停'):over?'本局结束'+(r.winners?.length?' · 获胜 '+esc(r.winners.join('、')):'') :
       actor+' · '+(phase[r.phase] || esc(r.phase)))+'</b>'
+    if (r.finale) stage+='<p class="closing-note">'+esc(r.finale)+'</p>'
     if (r.quiz) {
       const q=r.quiz
       stage += '<div class="quiz-summary"><b>'+esc(q.level)+'</b>'+esc(q.topic)+' · '+esc(q.title)+'</div>'+

@@ -35,7 +35,7 @@ function analysis(input) {
   // the journal's repeated, machine-generated accounting text.
   const rounds = 关键轮次.map(row=>({...row,主要事件:row.主要事件?.replace(
     /本次结算净资产([+-]\d+)，领先差(-?\d+)/g,'净资$1，差$2')}))
-  return {我的席位,模式,总轮数,获胜,终局净资产,收租,付租,
+  return {我的席位,模式,总轮数,获胜,终局净资产,收租,付租,...(input.终局决胜 && {终局决胜:input.终局决胜}),
     关键轮次:table(rounds,['轮','起始净资产','净资产','领先差','最低领先差','最高领先差','主要事件'])}
 }
 
@@ -48,7 +48,7 @@ function idle(input) {
   return {
     空闲观察:report, 行动人:input.玩家?.find(p=>p.席位===actor),
     其他席位:targets ? players(others) : table(others,['席位','净资产','出局']),
-    生活费:input.生活费, 本轮生活费:input.本轮生活费, 本轮租金涨幅:input.本轮租金涨幅,
+    生活费:input.生活费, 本轮生活费:input.本轮生活费, 本轮租金涨幅:input.本轮租金涨幅, 终局决胜:input.终局决胜,
     快讯:input.快讯, 恶作剧快递:input.恶作剧快递?.length ? input.恶作剧快递 : undefined,
     落点:input.落点, 剩余步数:input.剩余步数, 防御:input.防御, 卡片:input.卡片,
     地产:input.地产?.length ? input.地产 : undefined, 百科:knowledge(input.百科), 经验:input.经验
@@ -67,7 +67,7 @@ function strategy(input) {
     恶作剧快递:恶作剧快递?.length ? 恶作剧快递 : undefined, 剩余步数, 快讯,
     地产:地产?.length ? 地产 : undefined, 落点, 议价期间保留主行动, 公开报价, 收到报价, 经营, 防御, 天赋候选, 卡片,
     可交易道具:input.可交易道具, 交易定价:input.交易定价, 交易准备:input.交易准备, 交易准备剩余秒数:input.交易准备剩余秒数,
-    生活费:input.生活费, 本轮生活费:input.本轮生活费, 本轮租金涨幅:input.本轮租金涨幅,
+    生活费:input.生活费, 本轮生活费:input.本轮生活费, 本轮租金涨幅:input.本轮租金涨幅, 终局决胜:input.终局决胜,
     动态:updates.length ? updates : undefined, 近期事件:extra
   }
 }

@@ -7,7 +7,7 @@ import { observeWait, adviceKey, quickHint, localHint, finalMessage, resultInfo 
 
 const autoChoices = c => choices(c,{manual:false})
 const transitions=new Set(['order','moving','chance','result'])
-const sharedDecisions=new Set(['opening','ballot'])
+const sharedDecisions=new Set(['opening','ballot','settle'])
 const settleMs=550
 // Use the shortest relevant game deadline, including the offer countdown.
 // Reserve delivery time, with more margin on high-latency connections.
@@ -38,6 +38,9 @@ function explainLocal(menu,entry) {
     openingRoll:'优先选择能带来稳定收益的天赋和移动骰。',
     use:'优先使用能直接获益或提供保护的道具，再掷骰。',
     roll:'没有更优先使用的道具，直接掷骰。',
+    hold:'手头现金足够交费，收手可以避开本次移动的风险。',
+    settle:'按本轮报价，优先卖出能补足差额且账面最低的地产。',
+    liquidate:'按银行给出的候选地块，用账面最低的一块补足生活费。',
     buy:'买入后仍保有现金储备，优先积累地产。',
     upgrade:'本次升级后仍保有现金储备。',
     buyout:'收购后仍有充足现金，且没有律师拦截。',

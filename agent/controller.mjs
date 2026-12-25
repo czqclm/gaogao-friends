@@ -6,6 +6,7 @@ import { choices, publicMenu, situation, deadline, publicTrades, receivedTrade }
 import { decide, listModels, emptyUsage, metered } from './model.mjs'
 import { liveBoard } from './menu.mjs'
 import { quizView } from './quiz.mjs'
+import { closingFacts, closingLine } from './finale.mjs'
 import { diceTypes, talents, itemName, rulesFor } from './headless.mjs'
 import { Resident } from './resident.mjs'
 import { Journal } from './journal.mjs'
@@ -152,13 +153,14 @@ export class Controller {
         code:r.code, rev:r.rev, config:r.config, private:r.private, host:r.hostId === c.user.id,
         owner:r.ownerId === c.user.id, seated:!!p, piece:p?.piece, paused:r.paused, pauseReason:r.pauseReason,
         turnUpkeep:g?.phase!=='over' && g?.turnUpkeep>0 ? g.turnUpkeep : undefined,
+        finale:closingLine(closingFacts(r,p)) || undefined, sharedFee:!!g?.finale?.start,
         rentBoostPct:r.config?.mode==='last' && g?.phase!=='over' && Number.isInteger(g?.rentBoostPct) && g.rentBoostPct>0 ? g.rentBoostPct : undefined,
         phase:g?.phase || 'lobby', round:g?.round, remainingMs:Number.isFinite(limit)?Math.max(0,limit-now):null,
         mine:p && g ? {position:board?.tiles[p.pos]?.name,talent:talents[p.talent]?.[0],die:diceTypes[p.die]?.[0],
           hand:(p.items || []).map(id=>itemName(board,id)),rank:g.ranking?.indexOf(p.id)+1 || undefined} : null,
-        turn:g && r.players[g.turn]?.name, winners:g?.winners?.map(id=>r.players.find(o=>o.id===id)?.name),
+        turn:g && g.phase!=='settle' ? r.players[g.turn]?.name : undefined, winners:g?.winners?.map(id=>r.players.find(o=>o.id===id)?.name),
         players:r.players.map((o,i) => ({name:o.name,seat:i+1,pieceName:pieces[o.piece], mine:o === p, piece:o.piece, cash:o.cash, worth:g?.worth?.[o.id],
-          online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && r.players[g.turn]===o,
+          online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && g.phase!=='settle' && r.players[g.turn]===o,
           estates:estates(board,g,o), items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
         card:g?.card && [g.card.title,g.card.prompt,g.card.description], quiz:quizView(g?.card), history:g?.log?.slice(-12),
         gestures:gestureMenu(c), canGesture:c.canGesture,

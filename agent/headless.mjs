@@ -361,7 +361,8 @@ export function inventory(s, add, {manual=true,version}={}) {
     target(s, it, (label, args, defended) => {
       const score = !defended && ['tax','steal'].includes(it.id) ? 20 :
         ['gift','guard','cleanse','summon'].includes(it.id) ? 18 : 0
-      add([it.name,risk && '现金不足 300，开袋可能破产',label].filter(Boolean).join(' · '),
+      const warning=s.g.finale?.start?'现金不足 300，开袋可能产生欠款，轮末仍需交费':'现金不足 300，开袋可能破产'
+      add([it.name,risk && warning,label].filter(Boolean).join(' · '),
         'use', {item:it.id,...args}, risk ? -1 : score, risk)
     })
   }

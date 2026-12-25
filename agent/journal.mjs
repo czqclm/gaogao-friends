@@ -6,6 +6,7 @@ import { privateDir, writePrivate } from './settings.mjs'
 import { bond, globalShenzhen, rulesFor, talents, diceTypes } from './headless.mjs'
 import { seatRedactor } from './events.mjs'
 import { reverseMove } from './observation.mjs'
+import { closingFacts, closingLine } from './finale.mjs'
 import { modeTitle } from './gui/rules.js'
 import { iteration } from './roster.mjs'
 
@@ -52,6 +53,10 @@ function retrieve(c, book, observation) {
       !(e.kind==='land' && e.city===0 && ['城市羁绊','折扣范围'].includes(d.label)))
     return compact(e.title+' · '+(detail || e.summary+' '+details.map(d=>d.text).join(' ')),115)
   })
+  if (g?.businessRules && (g.phase==='liquidate' || g.finale?.start)) {
+    const info=rules.find(row=>row.title===(g.phase==='liquidate'?'紧急变卖':g.phase==='settle'?'轮末交费':'收手或继续'))
+    if (info) hints.unshift(compact(info.summary,135))
+  }
   const subject = {buyout:'收购',upgrade:'升级',auction:'拍卖',shop:'商店',path:'岔路',ballot:'宝箱',over:'净资产'}[g?.phase]
   if (subject && !(g.phase==='path' && g.reverse)) {
     const tip = tips.find(t=>(allCities || !t.title.includes('深圳羁绊')) && (t.title.includes(subject)||t.summary.includes(subject)))
@@ -103,8 +108,8 @@ export class Journal {
     const {updates,release:latest} = rulesFor(this.c)
     const code = this.recent[0]?.code
     const review = /^[A-Z0-9]{6}$/.test(code) ? {code,text:read(join(this.dir,code+'.md'),'').split('[本局事件]')[0].trim()} : undefined
-    const history=this.recent.slice(0,40).map(({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis})=>
-      ({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis}))
+    const history=this.recent.slice(0,40).map(({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis,closing})=>
+      ({code,won,forced,rounds,mode,worth,plots,income,rent,defense,tip,analysis,closing}))
     return {path:this.dir,notes:this.notes,review,history,entries:this.book.size,edition:latest.edition,version:latest.version,
       server:this.c.release?.version,updates:updates.slice(0,6).map(e=>({title:e.title,number:e.id,detail:e.changes[0]}))}
   }
@@ -172,14 +177,26 @@ export class Journal {
         const text = seatRedactor(r)
         const logs = (g.log||[]).slice(Math.max(0,this.cursor-(g.logOffset||0))).map(text)
         const properties = (g.propertyLog||[]).slice(Math.max(0,this.propertyCursor-(g.propertyOffset||0)))
-          .map(({kind,amount,tile,level,player,other,tax,business})=>({kind,amount,tile,level,player:seat(player),other:seat(other),tax,business}))
+          .map(({kind,amount,paid,tile,level,player,other,tax,business})=>({kind,amount,paid,tile,level,player:seat(player),other:seat(other),tax,business}))
         const m = this.metrics
+        // The property stream includes deferred payments, even on resume.
+        // Its net receipts can differ from the payer's immediate animation.
+        const ledger=!!g.businessRules
+        if (ledger) for (const e of properties) {
+          if (e.kind!=='rent') continue
+          if (e.player===seat(me.id)) m.income+=e.amount || 0
+          if (e.other===seat(me.id)) {
+            const paid=e.paid ?? e.amount ?? 0
+            m.rent+=paid
+            m.largest=Math.max(m.largest,paid)
+          }
+        }
         const cues = (g.cues || []).map(({kind,actor,target,from,to,amount,detail})=>{
-          if (kind==='rent' && actor===me.id) {
+          if (!ledger && kind==='rent' && actor===me.id) {
             m.rent+=amount||0
             m.largest=Math.max(m.largest,amount||0)
           }
-          if (kind==='rent' && target===me.id) m.income+=amount||0
+          if (!ledger && kind==='rent' && target===me.id) m.income+=amount||0
           if (kind==='unbox' && actor===me.id) m.parcel+=amount||0
           if (kind==='gift') amount ??= 0
           if (['counter','snow','reflect'].includes(kind) && actor===me.id) m.defense++
@@ -188,8 +205,8 @@ export class Journal {
         })
         this.cursor = Math.max(this.cursor,(g.logOffset||0)+(g.log?.length||0))
         this.propertyCursor = Math.max(this.propertyCursor,(g.propertyOffset||0)+(g.propertyLog?.length||0))
-        this.write({at:c.now(),rev:r.rev,round:g.round,phase:g.phase,turn:g.turn+1,me:seat(me.id),logs,cues,properties,
-          reverse:reverseMove(r),turnUpkeep:g.turnUpkeep || undefined,rentBoostPct:g.rentBoostPct || undefined,
+        this.write({at:c.now(),rev:r.rev,round:g.round,phase:g.phase,turn:g.phase==='settle'?undefined:g.turn+1,me:seat(me.id),logs,cues,properties,
+          closing:closingFacts(r,me),reverse:reverseMove(r),turnUpkeep:g.turnUpkeep || undefined,rentBoostPct:g.rentBoostPct || undefined,
           tradeRetry:me.tradeRetryRound===g.round ? (me.tradeSent===g.round ? 'used' : 'granted') : undefined,
           players:r.players.map(p=>[p.piece,p.pos,p.cash,g.worth?.[p.id],p.out]),metrics:m,cursor:this.cursor,propertyCursor:this.propertyCursor})
         this.revision = r.rev
@@ -203,7 +220,7 @@ export class Journal {
     const selected=this.timeline?.selected()
     if (!selected?.length) return
     return {我的席位:this.c.room.players.findIndex(p=>p.id===this.c.me.id)+1,模式:modeTitle(this.c.room.config),总轮数:row.rounds,
-      获胜:row.won,终局净资产:row.worth,收租:row.income,付租:row.rent,
+      获胜:row.won,终局净资产:row.worth,收租:row.income,付租:row.rent,终局决胜:row.closing,
       关键轮次:selected}
   }
   async prepareReview(signal) {
@@ -226,12 +243,14 @@ export class Journal {
   review(r,me) {
     const g=r.game, m=this.metrics
     const row = {code:r.code,won:g.winners?.includes(me.id) || false,forced:!!r.forced,rounds:g.round,mode:r.config.mode,
+      closing:closingFacts(r,me),
       talent:me.talent,die:me.die,worth:g.worth?.[me.id],plots:Object.values(g.plots||{}).filter(x=>x.owner===me.id).length,...m}
     row.tip = m.parcel ? '快递损失 '+m.parcel+'，到期前优先检查同格转移、磁铁和可防御目标。' :
       m.largest>=300 ? '单笔租金支出最高 '+m.largest+'，进入高租区域前检查免租卡与现金储备。' :
       m.income>m.rent ? '收租 '+m.income+'，高于租金支出 '+m.rent+'。优先评估同城第三块地与成对街区。' :
       row.plots<3 ? '终局持地 '+row.plots+' 块，前期可在留足现金后优先买空地。' :
       '终局持地 '+row.plots+' 块，收租 '+m.income+'。临近结算应按净资产比较升级与持有现金。'
+    if (row.closing?.判胜依据 && row.closing.我的实付!=null) row.tip=closingLine(row.closing)+'。'
     row.fun = m.tricks ? '全桌有 '+m.tricks+' 次道具交锋，可围绕反转开玩笑，失利时鼓励对手。' :
       '场面平静时可以聊商店选择和路线，不必每次掷骰都接话。'
     this.save(row)
@@ -260,8 +279,12 @@ export class Journal {
     const a=row.analysis
     const detail=a ? '## 模型复盘\n\n**胜负转折**　'+a.turningPoint+'\n\n**有效打法**　'+a.strategy+
       '\n\n**改进空间**　'+a.improvement+'\n\n**下局经验**　'+a.lesson : '## 本地小结\n\n'+row.tip+'\n\n'+row.fun
+    const bill=row.closing?.轮末账单
+    const receipt=bill?.length?'## 终局决胜\n\n'+closingLine(row.closing)+'\n\n'+bill.map(x=>
+      '- 第 '+x.席位+' 席 · 扣费前余额 '+x.扣费前现金+' · 净资产 '+x.扣费前净资产+' · 实收租金 '+x.实收租金+' · 实付 '+x.实付+
+      (x.双骰?' · 加掷 '+x.双骰.map(pair=>pair.join(' + ')).join('，'):'')).join('\n')+'\n\n':''
     const report = '# 对局复盘 · '+row.code+'\n\n'+(row.forced?'提前结束':row.won?'获胜':'未获胜')+' · '+row.rounds+' 轮 · 净资产 '+row.worth+' · 持地 '+row.plots+' 块\n\n'+
-      '本局收租 '+row.income+'，支付租金 '+row.rent+'，防御 '+row.defense+' 次。\n\n'+detail+'\n\n[本局事件](./'+row.code+'.jsonl)\n'
+      '本局收租 '+row.income+'，支付租金 '+row.rent+'，防御 '+row.defense+' 次。\n\n'+receipt+detail+'\n\n[本局事件](./'+row.code+'.jsonl)\n'
     writePrivate(this.statsFile,JSON.stringify(recent))
     writePrivate(this.memory,md)
     writePrivate(this.summary,report)

@@ -2,11 +2,12 @@
 // A model can only pick a numbered label from this local list.
 import {
   active, bankPrice, buildPrice, buyoutsLeft, canPlayCard, cost, diceTypes, frozen, inventory,
-  itemName, lawyerReady, ordinary, partner, preview, rollLabel, shopPrice, talents, bailPrice, tax, tradesLeft, upgrades
+  itemName, lawyerReady, ordinary, partner, preview, rollLabel, shopPrice, talents, talentReady, bailPrice, tax, tradesLeft, upgrades
 } from './headless.mjs'
 import { allCardsTradable, cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
 import { iteration } from './roster.mjs'
 import { quizView } from './quiz.mjs'
+import { saleChoices } from './finale.mjs'
 
 export const liveBoard = c => c.room.game?.gradedLand === false && c.legacyBoard ? c.legacyBoard : c.board
 export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity, g?.tradePrepareUntil || Infinity)
@@ -267,11 +268,23 @@ export function choices(c,{manual=true,trades=true}={}) {
     menu.push({ label, score, ...(risk && {risk}), cmd:action ? { action, ...args } : null })
   const locked = frozen(p)
   const skip = () => add('放弃本次操作', 'skip', {}, 1)
+  // The last ordinary landing can draw a personal bill. On shared turns
+  // the number is an estimate because rent or other effects may follow.
+  const spend = (label,action,args,score,cost) => {
+    if (!g.businessRules || !upkeep || !Number.isFinite(cost) || g.visit || g.steps>0 || g.waiting?.length) {
+      add(label,action,args,score)
+      return
+    }
+    const left=p.cash-cost-upkeep
+    const hint=left<0?'生活费差 '+(-left):'预留生活费后余 '+left
+    add(label+' · '+hint+(g.finale?.start?'（轮末结算）':''),action,args,score,left<0)
+  }
   const dieName = id => (diceTypes[id] || [id]).join(' · ')
   // Use the room's announced charge, including on older hosts. It affects
   // local preferences only. A player can still choose any affordable move.
   const upkeep = r.config.mode === 'last' ? g.turnUpkeep || 0 : 0
   const retain = r.config.mode === 'last' ? 500 + upkeep : 180
+  if (g.phase==='liquidate' || g.phase==='settle') return saleChoices(s,manual)
   if (g.phase === 'opening') {
     if (!g.opening?.[p.id] || g.opening[p.id].rolls?.length) return []
     for (const [value, id] of (p.talents?.length ? p.talents : ['默认']).entries()) {
@@ -310,6 +323,11 @@ export function choices(c,{manual=true,trades=true}={}) {
           add('保留 ' + g.rollOffer + ' 点', 'keep', {}, g.rollOffer > 2 ? 2 : 0)
           if (!p.blockReturn) add('重掷一次', 'rethrow', {}, 1)
         } else {
+          if (g.businessRules && r.config.mode==='last' && upkeep>0 && g.finale?.start && g.finale.canHold && !g.visit && !g.itemsUsed) {
+            const reserve=p.cash-upkeep
+            const alone=reserve>=0 && r.players.every(other=>other.id===p.id || other.out || other.cash<upkeep)
+            add('收手 · 结束本回合，'+(reserve<0?'按当前现金还须变卖':'按现有现金交费余 '+reserve),'hold',{},alone?24:2,manual || reserve<0)
+          }
           add(rollLabel(s), 'roll', {}, 10)
           if (Math.floor(p.walked / 48) > (p.changedLap || 0)) {
             for (const item of Object.keys(diceTypes)) if (item !== (p.die || 'normal')) add('换骰 · ' + dieName(item), 'changeDie', {item})
@@ -335,15 +353,16 @@ export function choices(c,{manual=true,trades=true}={}) {
         const available=empty ? !x?.owner : price>0 && seller && seller.id!==p.id &&
           !active(seller,x.protectedUntil) && buyoutsLeft(g,p) && !(p.buyoutRound>g.round) && g.news!=='crackdown'
         if (!locked && p.cash>=total && available) {
-          add((empty ? '买入 ' : '收购含税 ') + t.name + ' · ' + total + (lawyer ? ' · 律师拦截' : ''),
-            g.phase, {}, !lawyer && p.cash-total >= (empty ? retain : retain+500) ? 4 : 0)
+          spend((empty ? '买入 ' : '收购含税 ') + t.name + ' · ' + total + (lawyer ? ' · 律师拦截' : ''),
+            g.phase, {}, !lawyer && p.cash-total >= (empty ? retain : retain+500) ? 4 : 0,lawyer?undefined:total)
         }
         skip()
         break
       }
       case 'upgrade': {
         for (const {label,text} of upgrades(s,p.pos)) {
-          add('升级 ' + label,'upgrade',{text},p.cash-buildPrice(s,t)>=retain?4:0)
+          const amount=buildPrice(s,t)
+          spend('升级 ' + label,'upgrade',{text},p.cash-amount>=retain?4:0,amount-(talentReady(p,'architect')?60:0))
         }
         if (x?.owner===p.id && g.quotes?.[p.pos]?.price) {
           add('拍卖 ' + t.name + ' · 起拍 ' + Math.ceil(g.quotes[p.pos].price/2), 'auction')
@@ -354,8 +373,8 @@ export function choices(c,{manual=true,trades=true}={}) {
       case 'shop':
         for (const it of board.items) {
           const price = shopPrice(s,it)
-          if (!locked && price <= p.cash) add(it.name + ' · ' + price + ' · ' + it.desc, 'shop', {item:it.id},
-            price <= 180 && p.cash-price-upkeep > 900 && (p.items?.length || 0) < 3 && ['guard','steal','counter'].includes(it.id) ? 2 : 0)
+          if (!locked && price <= p.cash) spend(it.name + ' · ' + price + ' · ' + it.desc, 'shop', {item:it.id},
+            price <= 180 && p.cash-price-upkeep > 900 && (p.items?.length || 0) < 3 && ['guard','steal','counter'].includes(it.id) ? 2 : 0,price)
         }
         skip()
         break

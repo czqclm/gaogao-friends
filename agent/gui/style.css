@@ -237,6 +237,7 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 #modeTitle{color:var(--violet);font-size:13px;font-weight:600;background:var(--lilac);padding:3px 9px;border-radius:8px}
 #ruleSettings{margin-left:auto;font-size:13px}
 #stage{overflow-wrap:anywhere}
+#stage p.closing-note{padding:7px 10px;background:var(--mint);color:var(--live);border-radius:8px;font-weight:600}
 #stage .quiz-summary{margin:8px 0 4px;color:var(--muted);font-size:13px}
 #stage .quiz-summary b{display:inline-block;margin-right:6px;padding:2px 8px;background:var(--lilac);color:var(--violet);border-radius:7px}
 #stage .quiz-prompt{font-weight:600;line-height:1.5}
@@ -418,6 +419,12 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 #reviewDetail{padding:14px;border-radius:12px;background:var(--field);font-size:13px;margin-bottom:14px}
 #reviewDetail p{line-height:1.7}
 #reviewDetail b{color:var(--violet)}
+.review-bill{margin:10px 0}
+.review-bill summary{color:var(--live);font-weight:600;cursor:pointer}
+.review-bill>div{overflow-x:auto}
+.review-bill table{border-collapse:collapse;white-space:nowrap;width:100%;font-variant-numeric:tabular-nums}
+.review-bill th,.review-bill td{padding:5px 6px;text-align:right;border-bottom:1px solid var(--line)}
+.review-bill th:first-child{text-align:left}
 .journal pre{font-size:13px;line-height:1.7;font-family:inherit;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);padding:12px;border-radius:10px;max-height:300px;overflow:auto}
 .journal p{overflow-wrap:anywhere;margin:9px 0;font-size:13px}
 #notes small{overflow-wrap:anywhere}

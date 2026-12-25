@@ -6,6 +6,7 @@ import { liveBoard, negotiating, publicMenu, publicTrades, receivedTrade } from 
 import { allCardsTradable, newPricing } from './trade.mjs'
 import { modeTitle } from './gui/rules.js'
 import { quizView } from './quiz.mjs'
+import { closingFacts } from './finale.mjs'
 export { choices, deadline, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 
 export function situation(c, menu, social, focus, observation) {
@@ -30,7 +31,7 @@ export function situation(c, menu, social, focus, observation) {
     我是第几席:seat(p.id), 模式:config, 阶段:g?.phase || 'lobby', 轮次:g?.round,
     空闲观察:observation, 恶作剧快递:parcels(r), 赛后:g?.phase==='over' ? resultInfo(c) : undefined,
     逆转未来:passive ? undefined : reverseMove(r),
-    当前席位:g && g.turn+1, 剩余步数:g?.steps, 快讯:board.news?.find(x => x.id === g?.news)?.detail,
+    当前席位:g && g.phase!=='settle' ? g.turn+1 : undefined, 剩余步数:g?.steps, 快讯:board.news?.find(x => x.id === g?.news)?.detail,
     玩家:r.players.map(o => ({
       席位:seat(o.id), 棋子:pieces[o.piece], 出局:o.out || undefined, 现金:o.cash, 净资产:g?.worth?.[o.id], 位置:board.tiles[o.pos]?.name,
       手牌:o.items?.map(item), 天赋:talents[o.talent]?.[0], 骰子:diceTypes[o.die]?.[0], 精灵:spirits[o.spirit]?.[0],
@@ -42,6 +43,7 @@ export function situation(c, menu, social, focus, observation) {
     }),
     落点:g && [board.cities[t.city].name,t.name,t.rents],
     本轮生活费:g?.turnUpkeep || undefined,
+    终局决胜:closingFacts(r,p),
     本轮租金涨幅:g?.rentBoostPct || undefined,
     交易准备剩余秒数:g?.tradePrepareUntil ? Math.max(0,Math.ceil((g.tradePrepareUntil-(r.paused?r.pausedAt:c.now()))/1000)) : undefined,
     议价期间保留主行动:negotiating(c) || undefined,

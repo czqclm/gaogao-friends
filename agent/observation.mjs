@@ -1,5 +1,6 @@
 import { bankPrice, cost, lawyerReady, partner, rentInfo, shopPrice } from './headless.mjs'
 import { choices, liveBoard, negotiating } from './menu.mjs'
+import { closingFacts } from './finale.mjs'
 
 const phases = {
   roll:'掷骰前选择道具或骰子', shop:'商店选购', path:'岔路选路', buy:'决定是否购买空地',
@@ -83,7 +84,8 @@ export function observeWait(c, since) {
   }
   if (g.phase === 'roll') {
     if (menu.some(o=>o.risk && o.cmd.action==='use' && o.cmd.item==='gift')) {
-      report.福袋风险 = '福袋最多扣 300 金币，手头现金不够，开袋可能破产。'
+      report.福袋风险 = g.finale?.start?'福袋最多扣 300 金币，欠款会影响轮末交费和决胜顺序。':
+        '福袋最多扣 300 金币，手头现金不够，开袋可能破产。'
     }
     report.可用道具与目标 = menu.filter(o=>o.cmd.action==='use').slice(0,12).map(o=>o.label)
     if (r.config.mode==='rounds') {
@@ -97,7 +99,7 @@ export function observeWait(c, since) {
       if (freeze.length) report.冻结时机 = freeze
     }
     report.本回合还可用牌上限 = Math.max(0,3-(g.itemsUsed||0))
-    if (p.pick || g.rollOffer || !report.可用道具与目标.length) report.当前选项 = menu.map(o=>o.label)
+    if (p.pick || g.rollOffer || g.finale?.canHold || !report.可用道具与目标.length) report.当前选项 = menu.map(o=>o.label)
     if (p.pick) report.当前进程 = '领取道具奖励'
     if (g.rollOffer) report.当前进程 = '决定是否重掷'
     const urgent = parcels(r).filter(x=>x.持有人席位===g.turn+1 && !x.本次行动已转手 &&
@@ -169,6 +171,7 @@ export function resultInfo(c) {
     获胜席位:winners.map(seat), 我获胜:winners.includes(c.user.id), 我的净资产:g.worth?.[c.user.id],
     我的地产数:Object.values(g.plots || {}).filter(x=>x.owner===c.user.id).length,
     名次顺序:ranking.map(id=>({席位:seat(id),净资产:g.worth?.[id],出局:r.players[seat(id)-1]?.out})),
+    终局决胜:closingFacts(r,c.me),
     关键收支:g.highlights?.[c.user.id]?.text
   }
 }

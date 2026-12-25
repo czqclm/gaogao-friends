@@ -73,13 +73,12 @@ test('the room header uses the server rent increase only in elimination games',t
   }
 })
 
-test('viewing grouped estates is local, keeps the panel open across updates and clears for another room',async t=>{
-  const {c,game,players,fleet}=fixture(t)
+async function viewFixture(t,fleet,key) {
   const fields={}, events={}, calls=[]
   const html=readFileSync(new URL('../agent/gui/index.html',import.meta.url),'utf8')
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g)) fields[id]={
     dataset:{},style:{setProperty(){}},classList:{toggle(){}},addEventListener(){},
-    setAttribute(){},checkValidity:()=>true,querySelectorAll:()=>[],replaceChildren(){},parentElement:{classList:{toggle(){}}}
+    setAttribute(){},checkValidity:()=>true,querySelector:()=>({}),querySelectorAll:()=>[],replaceChildren(){},parentElement:{classList:{toggle(){}}}
   }
   globalThis.document={images:[],getElementById:id=>fields[id],querySelector:()=>({}),
     addEventListener:(event,handler)=>{events[event]=handler}}
@@ -89,8 +88,15 @@ test('viewing grouped estates is local, keeps the panel open across updates and 
   }}}
   t.after(()=>{delete globalThis.document;delete globalThis.window})
   t.mock.timers.enable({apis:['setTimeout']})
-  await import('../agent/gui/app.js')
+  await import('../agent/gui/app.js?view='+key)
   assert.equal(fields.fatal.textContent,undefined)
+  const next=async()=>{t.mock.timers.tick(800);await new Promise(resolve=>setImmediate(resolve))}
+  return {fields,events,calls,next}
+}
+
+test('viewing grouped estates is local, keeps the panel open across updates and clears for another room',async t=>{
+  const {c,game,players,fleet}=fixture(t)
+  const {fields,events,calls,next}=await viewFixture(t,fleet,'estates')
   assert.equal(fields.upkeep.textContent,'生活费 −570')
   assert.equal(fields.rentBoost.hidden,false)
   assert.equal(fields.rentBoost.textContent,'租金 +30%')
@@ -101,7 +107,6 @@ test('viewing grouped estates is local, keeps the panel open across updates and 
   assert.equal(fields.estates.hidden,false)
   assert.match(fields.estates.innerHTML,/深圳.*还差 2 块.*大阪.*羁绊生效.*东京/)
   assert.match(fields.estates.innerHTML,/中之岛.*1 级/)
-  const next=async()=>{t.mock.timers.tick(800);await new Promise(resolve=>setImmediate(resolve))}
   c.room.rev++
   players[0].bonds=[]
   delete game.plots[4]
@@ -121,4 +126,44 @@ test('viewing grouped estates is local, keeps the panel open across updates and 
   await next()
   assert.equal(fields.estates.hidden,true)
   assert.deepEqual([...new Set(calls)],['view'])
+})
+
+test('shared settlement renders only the viewer’s offers, clears confirmed actions and shows the anonymous receipt',async t=>{
+  const {c,game,players,fleet}=fixture(t)
+  const slot=fleet.slots.get('main')
+  slot.selected='temporary'
+  const [p,q]=players
+  c.user=p
+  p.pos=0
+  p.cash=470
+  Object.assign(game,{phase:'settle',turn:1,businessRules:true,liquidation:[{tile:2,book:200,proceeds:100}],
+    finale:{start:31,pending:[p.id,q.id],canDecline:true}})
+  const {fields,calls,next}=await viewFixture(t,fleet,'bill')
+  assert.equal(fields.upkeep.textContent,'轮末生活费 −570')
+  assert.match(fields.stage.innerHTML,/全桌.*决胜结算.*请选择变卖的地产/)
+  assert.match(fields.manual.innerHTML,/变卖梅田.*交费余 0/)
+  assert.match(fields.manual.innerHTML,/data-risk="2".*放弃变卖/)
+  c.room.rev++
+  game.finale.pending=[q.id]
+  delete game.liquidation
+  await next()
+  assert.match(fields.stage.innerHTML,/等待全桌确认/)
+  assert.equal(fields.manual.innerHTML,'')
+  c.room.rev++
+  game.phase='over'
+  game.finale.bill={round:32,fee:570,byMerit:true,basis:'同分双骰',rows:players.map((x,i)=>({
+    id:x.id,net:525,cash:300,paid:300,rent:88,rolls:[[5-i,6]]}))}
+  game.winners=[p.id]
+  await next()
+  assert.match(fields.stage.innerHTML,/同分双骰.*扣费前净资产 525/)
+  fields.reviewSelect={}
+  fields.reviewDetail={}
+  fields.journal.open=true
+  c.journal={info:()=>({entries:141,updates:[],history:[{code:c.room.code,mode:'last',won:true,rounds:32,
+    closing:{判胜依据:'同分双骰',本轮生活费:570,轮末账单:[
+      {席位:1,扣费前现金:300,扣费前净资产:525,实收租金:88,实付:300,双骰:[[5,6]]}]}}]})}
+  await fields.journal.ontoggle()
+  assert.match(fields.reviewDetail.innerHTML,/决胜账单.*同分双骰.*第 1 席.*525.*88.*5 \+ 6/)
+  assert.doesNotMatch(fields.reviewDetail.innerHTML,/owner-/)
+  assert.deepEqual([...new Set(calls)],['view','journal'])
 })

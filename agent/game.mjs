@@ -302,7 +302,7 @@ export class Game extends EventEmitter {
     if (this.status!=='online' || this.pending || Date.now()<this.nextGesture) return false
     const p=this.me, r=this.room, g=r?.game
     if (!p?.online || p.auto || p.out || p.bot || !g?.phase || r.paused) return false
-    if (!r.players[g.turn] || p===r.players[g.turn] || ['lobby','opening','order','auction','ballot','over'].includes(g.phase)) return false
+    if (!r.players[g.turn] || p===r.players[g.turn] || ['lobby','opening','order','auction','settle','ballot','over'].includes(g.phase)) return false
     if (g.endsAt>0 && this.now()>=g.endsAt) return false
     return gestureMenu(this).length>0
   }
