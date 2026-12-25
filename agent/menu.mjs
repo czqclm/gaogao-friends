@@ -6,6 +6,7 @@ import {
 } from './headless.mjs'
 import { allCardsTradable, cardValue, comparison, newPricing, offerRange, publicPrice } from './trade.mjs'
 import { iteration } from './roster.mjs'
+import { quizView } from './quiz.mjs'
 
 export const liveBoard = c => c.room.game?.gradedLand === false && c.legacyBoard ? c.legacyBoard : c.board
 export const deadline = g => Math.min(g?.deadline || Infinity, g?.endsAt || Infinity, g?.tradePrepareUntil || Infinity)
@@ -358,11 +359,16 @@ export function choices(c,{manual=true,trades=true}={}) {
         }
         skip()
         break
-      case 'prize': case 'challenge': case 'chanceChoice':
+      case 'prize': case 'challenge': case 'chanceChoice': {
         if (g.card?.playerId && g.card.playerId!==p.id) break
-        for (const o of g.card?.choices || []) add([o.label,o.detail].filter(Boolean).join(' · '),'choose',{value:o.value},2)
-        skip()
+        const quiz=quizView(g.card)
+        for (const [i,o] of (g.card?.choices || []).entries()) {
+          add(quiz?.options[i] || [o.label,o.detail].filter(Boolean).join(' · '),'choose',{value:o.value},2)
+        }
+        if (quiz?.skip) add(quiz.skip,'skip',{},1)
+        else skip()
         break
+      }
       case 'defense':
         if (p.spirit === 'snow') add('雪精灵抵挡', 'defend', {item:'snow'}, 4)
         for (const item of ['reflect','counter']) if (p.items?.includes(item)) add(itemName(board,item), 'defend', {item}, 3)

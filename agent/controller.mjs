@@ -5,6 +5,7 @@ import { Pilot, play } from './pilot.mjs'
 import { choices, publicMenu, situation, deadline, publicTrades, receivedTrade } from './choices.mjs'
 import { decide, listModels, emptyUsage, metered } from './model.mjs'
 import { liveBoard } from './menu.mjs'
+import { quizView } from './quiz.mjs'
 import { diceTypes, talents, itemName, rulesFor } from './headless.mjs'
 import { Resident } from './resident.mjs'
 import { Journal } from './journal.mjs'
@@ -159,7 +160,7 @@ export class Controller {
         players:r.players.map((o,i) => ({name:o.name,seat:i+1,pieceName:pieces[o.piece], mine:o === p, piece:o.piece, cash:o.cash, worth:g?.worth?.[o.id],
           online:o.online, out:o.out, auto:o.auto, bot:o.bot, current:g && r.players[g.turn]===o,
           estates:estates(board,g,o), items:o.items, pos:o.pos, die:o.die, talent:o.talent, spirit:o.spirit})),
-        card:g?.card && [g.card.title,g.card.prompt,g.card.description], history:g?.log?.slice(-12),
+        card:g?.card && [g.card.title,g.card.prompt,g.card.description], quiz:quizView(g?.card), history:g?.log?.slice(-12),
         gestures:gestureMenu(c), canGesture:c.canGesture,
         canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c),
         options:ui?desktopMenu(choicesNow,p):publicMenu(choicesNow)

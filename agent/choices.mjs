@@ -5,6 +5,7 @@ import { parcels, resultInfo, reverseMove } from './observation.mjs'
 import { liveBoard, negotiating, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 import { allCardsTradable, newPricing } from './trade.mjs'
 import { modeTitle } from './gui/rules.js'
+import { quizView } from './quiz.mjs'
 export { choices, deadline, publicMenu, publicTrades, receivedTrade } from './menu.mjs'
 
 export function situation(c, menu, social, focus, observation) {
@@ -13,6 +14,7 @@ export function situation(c, menu, social, focus, observation) {
   const seat = id => r.players.findIndex(o => o.id === id)+1
   const item = id => board.items.find(x => x.id === id)?.name || id
   const card = g?.card
+  const quiz = quizView(card)
   const actor = observation?.行动人席位 ? r.players[g.turn] : p
   const t = board.tiles[actor.pos]
   const passive = !menu.length && (observation || focus)
@@ -55,7 +57,8 @@ export function situation(c, menu, social, focus, observation) {
       升级抵扣:p.buildCredit,购物抵扣:p.shopCredit,减半:p.halve,遥控:p.remoteDice,翻倍:g.double,加步:g.boost} : undefined,
     防御:g?.defense && item(g.defense.item),
     天赋候选:g?.phase==='opening' ? p.talents?.map(id => talents[id]) : undefined,
-    卡片:card && [card.title,card.description,c.memory,card.prompt,card.lastChoice,card.dice,card.reward,card.penalty],
+    卡片:quiz ? {名称:quiz.title,题材:quiz.topic,难度:quiz.level,题目:quiz.prompt,奖惩:quiz.stakes} :
+      card && [card.title,card.description,c.memory,card.prompt,card.lastChoice,card.dice,card.reward,card.penalty],
     动态:g?.log?.slice(passive?-2:-5),
     全桌事件:c.table?.slice(passive?-2:-8).map(e=>({轮次:e.round,事件:e.text})),
     本次关注:focus?.text,

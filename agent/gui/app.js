@@ -994,7 +994,12 @@ function renderRoom(r,prev) {
     const actor=collective?'全桌':me?.current?'轮到你':esc(r.turn || '等待行动')
     stage += '<b>'+(!online?'正在同步牌桌，操作已暂停':r.paused?esc(pauseReasons[r.pauseReason] || '游戏已暂停'):over?'本局结束'+(r.winners?.length?' · 获胜 '+esc(r.winners.join('、')):'') :
       actor+' · '+(phase[r.phase] || esc(r.phase)))+'</b>'
-    if (r.card) stage += '<p>'+esc(r.card.filter(Boolean).join(' · '))+'</p>'
+    if (r.quiz) {
+      const q=r.quiz
+      stage += '<div class="quiz-summary"><b>'+esc(q.level)+'</b>'+esc(q.topic)+' · '+esc(q.title)+'</div>'+
+        '<div class="quiz-prompt">'+esc(q.prompt)+'</div><p>'+esc(q.stakes)+'</p>'
+      if (!r.options.length && q.options.length) stage+='<p>'+esc(q.options.join('　'))+'</p>'
+    } else if (r.card) stage += '<p>'+esc(r.card.filter(Boolean).join(' · '))+'</p>'
     if (r.trade) {
       const t=r.trade
       const bid=b=>'第 '+b.报价席位+' 席报价 · 我收 '+b.我收+' / 我付 '+b.我付+' · 税 '+(b.我方税 ?? 0)

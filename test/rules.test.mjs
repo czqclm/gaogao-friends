@@ -5,6 +5,8 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {compactState} from '../agent/context.mjs'
 import {Game} from '../agent/game.mjs'
+import {quizView} from '../agent/quiz.mjs'
+import {Controller} from '../agent/controller.mjs'
 import {eventReply, tableEvents} from '../agent/events.mjs'
 import {choices, publicMenu, publicTrades, receivedTrade, situation} from '../agent/choices.mjs'
 import {buyoutsLeft, tradesLeft, rentInfo, tax, preview} from '../agent/headless.mjs'
@@ -51,7 +53,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0093',iteration:93,version:'V20261225_04_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0094',iteration:94,version:'V20261225_05_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -67,34 +69,43 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert(catalog.rules.some(r=>r.title==='阶梯涨租' && /16 轮.*5%.*26 轮.*30%.*340/.test(r.summary)))
   assert(catalog.tips.some(t=>/生活费旁.*租金涨幅/.test(t.summary)))
   assert(handbook().get('item:doubleRent').details.some(d=>/无法再提高.*不可选/.test(d.text)))
-  assert.equal(catalog.rules.length,72)
-  assert.equal(catalog.tips.length,65)
+  assert.equal(catalog.rules.length,75)
+  assert.equal(catalog.tips.length,66)
   assert(catalog.rules.some(r=>r.title==='四城羁绊奖励' && /深圳.*全图.*八折.*六折.*强购.*拍卖.*自由交易/.test(r.summary)))
   assert(catalog.tips.some(t=>/深圳羁绊/.test(t.title) && /梅田.*240.*192.*160.*96/.test(t.detail)))
   assert(handbook().get('item:permit').details.some(d=>/深圳羁绊.*全图.*六折/.test(d.text)))
   assert(handbook().get('land:1').details.some(d=>/全图.*六折.*八折/.test(d.text)))
-  assert.equal(catalog.updates.length,90)
-  assert.equal(catalog.updates[0].important,false)
-  assert.equal(catalog.updates[1].important,false)
-  assert.equal(catalog.updates[2].important,true)
-  assert.deepEqual(catalog.updates.slice(1,9).map(u=>u.id),['#0092','#0091','#0090','#0089','#0088','#0087','#0086','#0085'])
+  assert.equal(catalog.updates.length,91)
+  assert.deepEqual(catalog.updates.slice(0,4).map(u=>u.important),[true,false,false,true])
+  assert.deepEqual(catalog.updates.slice(0,10).map(u=>u.id),['#0094','#0093','#0092','#0091','#0090','#0089','#0088','#0087','#0086','#0085'])
+  assert.match(catalog.updates[0].title,/240 道次元问答/)
+  assert(catalog.rules.some(r=>r.title==='次元题库' && /240.*四个选项/.test(r.summary)))
+  assert(catalog.tips.some(t=>t.title==='机遇答错也能领钱'))
+  const quiz=catalog.book.filter(row=>row.quizRewards)
+  assert.equal(quiz.length,8)
+  for(const c of quiz){
+    assert.deepEqual(c.quizRewards,c.kind==='chance'?[60,100,160]:[180,280,400])
+    assert.ok(c.details.some(d=>/入门.*进阶.*硬核/.test(d.text)))
+    assert.equal(c.prompt,undefined)
+    assert.equal(c.answer,undefined)
+  }
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[0].title,/本局收支.*金币走势/)
-  assert(catalog.updates[0].changes.some(s=>/37 种道具.*浮雕/.test(s)))
+  assert.match(catalog.updates[1].title,/本局收支.*金币走势/)
+  assert(catalog.updates[1].changes.some(s=>/37 种道具.*浮雕/.test(s)))
   assert(catalog.rules.some(r=>r.title==='本局收支' && /人机.*头像.*菱形.*300 金币.*仅本人可见.*旧存档/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='看名牌，认房主' && /浅色.*金色/.test(t.summary)))
   assert(catalog.tips.some(t=>t.title==='钱花到哪里了' && /头像.*菱形/.test(t.summary) && /300 金币.*收支明细/.test(t.detail)))
-  assert.match(catalog.updates[1].title,/像素棋子.*光影/)
+  assert.match(catalog.updates[2].title,/像素棋子.*光影/)
   assert(catalog.rules.some(r=>r.title==='从登录页点「看棋盘」' && /像素棋子.*路灯.*极简模式/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='日落以后看夜景' && /环岛漫游.*路灯/.test(t.detail)))
-  assert.match(catalog.updates[2].title,/深圳羁绊.*全图/)
-  assert.match(catalog.updates[3].title,/破产淘汰.*阶梯涨租/)
-  assert.match(catalog.updates[4].title,/福袋.*扣钱.*空袋/)
-  assert.match(catalog.updates[5].title,/HD-2D/)
-  assert.match(catalog.updates[6].title,/棋子图鉴/)
-  assert.match(catalog.updates[7].title,/全部道具.*交易.*福袋/)
-  assert.match(catalog.updates[8].title,/主动撤回/)
+  assert.match(catalog.updates[3].title,/深圳羁绊.*全图/)
+  assert.match(catalog.updates[4].title,/破产淘汰.*阶梯涨租/)
+  assert.match(catalog.updates[5].title,/福袋.*扣钱.*空袋/)
+  assert.match(catalog.updates[6].title,/HD-2D/)
+  assert.match(catalog.updates[7].title,/棋子图鉴/)
+  assert.match(catalog.updates[8].title,/全部道具.*交易.*福袋/)
+  assert.match(catalog.updates[9].title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -110,6 +121,75 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert.equal(stickerLabels(22).hello,'敬礼')
   assert.equal(stickerLabels(0).hello,'问候')
   assert.equal(freePiece(table().c,29),29)
+})
+
+test('quiz payouts use the live difficulty and shuffled choices, including reconnect and result',async()=>{
+  for(const kind of ['challenge','chance']) for(const level of [1,2,3]){
+    const chance=kind==='chance'
+    const {c,p,g}=table(chance?'chanceChoice':'challenge')
+    const schedule=chance?[60,100,160]:[180,280,400]
+    const reward=chance?150:schedule[level-1]+100
+    const card=g.card={kind,playerId:p.id,id:chance?'passport':'metro',title:'测试问答',
+      prompt:'这是一道测试题',quiz:{topic:'模拟题材',difficulty:level},quizRewards:schedule,
+      reward,bonus:chance?0:100,penalty:chance?0:90,choices:['南','北','西','东'].map((label,i)=>({label,value:i+1}))}
+    const ctl=new Controller({config:defaults})
+    ctl.c=c
+    const menu=choices(c)
+    assert.deepEqual(menu.slice(0,4).map(o=>o.label),['A · 南','B · 北','C · 西','D · 东'])
+    assert.equal(menu[4].label,chance?'只领保底 +150':'放弃挑战 −90')
+    assert.equal(localChoice(menu).cmd.action,'choose')
+    const context=compactState(situation(c,menu),menu.length,{},{}).data
+    assert.equal(context.卡片.难度,['入门','进阶','硬核'][level-1])
+    assert.equal(context.卡片.题目,card.prompt)
+    assert.equal(context.卡片.题材,card.quiz.topic)
+    assert.equal(ctl.status().room.quiz.stakes,context.卡片.奖惩)
+    if(chance) assert.ok(context.卡片.奖惩.includes('保底 +150，答对另加 '+schedule[level-1]))
+    else assert.ok(context.卡片.奖惩.includes('答对 +'+reward+'（含追赶 +100）'))
+    assert.deepEqual(context.选项,publicMenu(menu))
+    assert.doesNotMatch(JSON.stringify(context),/wire-id-|quizSeen|variant|正确答案/)
+    c.room.rev++
+    await assert.rejects(()=>play(c,c.room.rev-1,menu[2]),/局面已变化/)
+    assert.equal(c.sent.length,0)
+    await play(c,c.room.rev,choices(c)[2])
+    assert.deepEqual(c.sent,[{type:'act',code:c.room.code,rev:c.room.rev,action:'choose',value:3}])
+    g.phase='result'
+    Object.assign(card,{outcome:'答案是西，已结算',choices:[],reward:chance?150+schedule[level-1]:reward})
+    assert.equal(ctl.status().room.quiz.stakes,card.outcome)
+    assert.deepEqual(choices(c).map(e=>e.cmd.action),['ack'])
+  }
+})
+
+test('quiz observation is read-only and legacy cards keep the old rules',t=>{
+  const {c,p,q,g}=table('chanceChoice',1)
+  const dir=mkdtempSync(join(tmpdir(),'friends-quiz-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  c.journal=new Journal(dir,c,()=>{})
+  const card=g.card={kind:'chance',playerId:q.id,id:'passport',title:'城市护照',quiz:{difficulty:2,topic:'测试题材'},
+    prompt:'自定义测试题',reward:100,quizRewards:[60,100,160],choices:[1,2,3,4].map(value=>({value,label:'测试'+value}))}
+  assert.deepEqual(choices(c),[])
+  const report=observeWait(c,Date.now()-3500)
+  assert.ok(report.当前选项.includes('只领保底 +100'))
+  const view=compactState(situation(c,[],false,null,report),0,{task:'idle'},{}).data
+  assert.equal(view.卡片.题目,card.prompt)
+  assert.equal(view.选项,undefined)
+  g.turn=0
+  card.playerId=p.id
+  for(const held of [c.room,p]) {
+    const key=held===p?'auto':'paused'
+    held[key]=true
+    assert.deepEqual(choices(c),[])
+    held[key]=false
+  }
+  delete card.quiz
+  delete card.quizRewards
+  Object.assign(card,{id:'vault',title:'旧谜题',description:'猜一个汉字',kind:'challenge'})
+  g.phase='challenge'
+  c.release={iteration:93}
+  assert.equal(quizView(card),undefined)
+  assert.equal(choices(c).at(-1).label,'放弃本次操作')
+  assert.equal(c.journal.context().百科.相关规则[0],'旧谜题 · 猜一个汉字')
+  assert.ok(Array.isArray(JSON.parse(situation(c,choices(c))).卡片))
+  assert.deepEqual(c.sent,[])
 })
 
 test('the table ledger announcement follows the server edition without requesting any account history',t=>{

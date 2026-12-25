@@ -237,6 +237,9 @@ img.portrait{border-radius:50%;border:2px solid var(--paper);background:linear-g
 #modeTitle{color:var(--violet);font-size:13px;font-weight:600;background:var(--lilac);padding:3px 9px;border-radius:8px}
 #ruleSettings{margin-left:auto;font-size:13px}
 #stage{overflow-wrap:anywhere}
+#stage .quiz-summary{margin:8px 0 4px;color:var(--muted);font-size:13px}
+#stage .quiz-summary b{display:inline-block;margin-right:6px;padding:2px 8px;background:var(--lilac);color:var(--violet);border-radius:7px}
+#stage .quiz-prompt{font-weight:600;line-height:1.5}
 #gamePanel.lobby{display:flex;flex-direction:column}
 #gamePanel.lobby #turnBar{order:1}
 #gamePanel:not(.lobby) #turnBar{display:flex;align-items:flex-start;gap:14px;background:var(--field);border-radius:12px;padding:12px 14px}

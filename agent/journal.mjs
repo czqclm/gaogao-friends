@@ -36,6 +36,9 @@ function retrieve(c, book, observation) {
   keys.push('land:'+p.pos, 'talent:'+p.talent,'spirit:'+p.spirit,'die:'+p.die)
   const rows = [...new Set(keys)].map(k=>book.get(k)).filter(Boolean).slice(0,2)
   const hints = rows.map(e=>{
+    if (e.quizRewards && !g?.card?.quiz && g?.card?.id===e.id) {
+      return compact([g.card.title,g.card.description].filter(Boolean).join(' · '),115)
+    }
     const legacyRent = server<90 && !g?.rentBoostPct
     if (e.kind==='item' && (legacyRent && ['doubleRent','street'].includes(e.id) ||
         e.id==='gift' && server<89 || server<86 && ['deed','forceAuction'].includes(e.id))) {
