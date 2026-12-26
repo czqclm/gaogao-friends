@@ -26,6 +26,7 @@ SOFTWARE.
 */
 import catalog from '../game/catalog.json' with {type:'json'}
 import { iteration } from './roster.mjs'
+import { giftWarning } from './finale.mjs'
 
 const byKind = kind => Object.fromEntries(catalog.book.filter(e => e.kind === kind)
   .map(e => [e.id, [e.title, e.faces ? e.faces.join('') : e.summary]]))
@@ -361,8 +362,7 @@ export function inventory(s, add, {manual=true,version}={}) {
     target(s, it, (label, args, defended) => {
       const score = !defended && ['tax','steal'].includes(it.id) ? 20 :
         ['gift','guard','cleanse','summon'].includes(it.id) ? 18 : 0
-      const warning=s.g.finale?.start?'现金不足 300，开袋可能产生欠款，轮末仍需交费':'现金不足 300，开袋可能破产'
-      add([it.name,risk && warning,label].filter(Boolean).join(' · '),
+      add([it.name,risk && giftWarning(s.g,s.release),label].filter(Boolean).join(' · '),
         'use', {item:it.id,...args}, risk ? -1 : score, risk)
     })
   }

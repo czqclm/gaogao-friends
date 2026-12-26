@@ -53,7 +53,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0096',iteration:96,version:'V20261225_07_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0100',iteration:100,version:'V20261227_01_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -69,22 +69,35 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert(catalog.rules.some(r=>r.title==='阶梯涨租' && /16 轮.*5%.*26 轮.*30%.*340/.test(r.summary)))
   assert(catalog.tips.some(t=>/生活费旁.*租金涨幅/.test(t.summary)))
   assert(handbook().get('item:doubleRent').details.some(d=>/无法再提高.*不可选/.test(d.text)))
-  assert.equal(catalog.rules.length,84)
-  assert.equal(catalog.tips.length,73)
+  assert.equal(catalog.rules.length,85)
+  assert.equal(catalog.tips.length,75)
   assert(catalog.rules.some(r=>r.title==='四城羁绊奖励' && /深圳.*全图.*八折.*六折.*强购.*拍卖.*自由交易/.test(r.summary)))
   assert(catalog.tips.some(t=>/深圳羁绊/.test(t.title) && /梅田.*240.*192.*160.*96/.test(t.detail)))
   assert(handbook().get('item:permit').details.some(d=>/深圳羁绊.*全图.*六折/.test(d.text)))
   assert(handbook().get('land:1').details.some(d=>/全图.*六折.*八折/.test(d.text)))
-  assert.equal(catalog.updates.length,93)
-  assert.deepEqual(catalog.updates.slice(0,4).map(u=>u.important),[false,true,true,false])
-  assert.deepEqual(catalog.updates.slice(0,10).map(u=>u.id),['#0096','#0095','#0094','#0093','#0092','#0091','#0090','#0089','#0088','#0087'])
-  assert.match(catalog.updates[0].title,/剩余步数/)
+  assert.equal(catalog.updates.length,97)
+  const updates=new Map(catalog.updates.map(u=>[u.id,u]))
+  assert.equal(updates.size,catalog.updates.length)
+  assert.ok(catalog.updates.every((u,i,all)=>/^#\d{4}$/.test(u.id) && (!i || u.id<all[i-1].id)))
+  assert.deepEqual(['#0100','#0099','#0098','#0097','#0096','#0095','#0094','#0093'].map(id=>updates.get(id).important),
+    [true,false,false,false,false,true,true,false])
+  assert.match(updates.get('#0100').title,/终局决胜.*租金.*快递.*出局/)
+  assert(catalog.rules.some(r=>r.title==='收手或继续' && /租金.*快递.*立即出局.*实际支付/.test(r.summary)))
+  assert(catalog.rules.some(r=>r.title==='全员不足' && /净资产.*实收租金.*现金.*双骰/.test(r.summary) && !r.summary.includes('欠款')))
+  assert(catalog.tips.some(t=>/只有生活费.*轮末.*立即出局/.test(t.summary) && /500.*留场/.test(t.detail)))
+  for (const id of ['item:gift','item:parcel','item:parcelPlus','land:1']) {
+    assert(handbook().get(id).details.some(d=>d.text.includes('立即出局')),id)
+  }
+  assert.match(updates.get('#0099').title,/继续对局/)
+  assert.match(updates.get('#0098').title,/37 种道具.*光影/)
+  assert.match(updates.get('#0097').title,/12 桌.*15 分钟/)
+  assert.match(updates.get('#0096').title,/剩余步数/)
   assert(catalog.rules.some(r=>r.title==='名牌与对局动态' && /黄色标签.*剩余步数/.test(r.summary)))
   assert(handbook().get('item:magnet').details.some(d=>/多人同格时，点各自的名字/.test(d.text)))
-  assert.match(catalog.updates[1].title,/终局决胜/)
-  assert(catalog.rules.some(r=>r.title==='轮末交费' && /锁定选择.*15 秒/.test(r.summary)))
+  assert.match(updates.get('#0095').title,/终局决胜/)
+  assert(catalog.rules.some(r=>r.title==='轮末交费' && /锁定变卖选择.*15 秒/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='决胜时可以收手' && /实收租金/.test(t.detail)))
-  assert.match(catalog.updates[2].title,/240 道次元问答/)
+  assert.match(updates.get('#0094').title,/240 道次元问答/)
   assert(catalog.rules.some(r=>r.title==='次元题库' && /240.*四个选项/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='机遇答错也能领钱'))
   const quiz=catalog.book.filter(row=>row.quizRewards)
@@ -97,21 +110,21 @@ test('bundled public catalogue is data only, with unique keys and public announc
   }
   assert.equal(catalog.signatures[0],'分你一颗糖')
   assert(catalog.rules.some(r=>r.title==='交易次数' && r.summary.includes('再报价')))
-  assert.match(catalog.updates[3].title,/本局收支.*金币走势/)
-  assert(catalog.updates[3].changes.some(s=>/37 种道具.*浮雕/.test(s)))
+  assert.match(updates.get('#0093').title,/本局收支.*金币走势/)
+  assert(updates.get('#0093').changes.some(s=>/37 种道具.*浮雕/.test(s)))
   assert(catalog.rules.some(r=>r.title==='本局收支' && /人机.*头像.*菱形.*300 金币.*仅本人可见.*旧存档/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='看名牌，认房主' && /浅色.*金色/.test(t.summary)))
   assert(catalog.tips.some(t=>t.title==='钱花到哪里了' && /头像.*菱形/.test(t.summary) && /300 金币.*收支明细/.test(t.detail)))
-  assert.match(catalog.updates[4].title,/像素棋子.*光影/)
+  assert.match(updates.get('#0092').title,/像素棋子.*光影/)
   assert(catalog.rules.some(r=>r.title==='从登录页点「看棋盘」' && /像素棋子.*路灯.*极简模式/.test(r.summary)))
   assert(catalog.tips.some(t=>t.title==='日落以后看夜景' && /环岛漫游.*路灯/.test(t.detail)))
-  assert.match(catalog.updates[5].title,/深圳羁绊.*全图/)
-  assert.match(catalog.updates[6].title,/破产淘汰.*阶梯涨租/)
-  assert.match(catalog.updates[7].title,/福袋.*扣钱.*空袋/)
-  assert.match(catalog.updates[8].title,/HD-2D/)
-  assert.match(catalog.updates[9].title,/棋子图鉴/)
-  assert.match(catalog.updates[10].title,/全部道具.*交易.*福袋/)
-  assert.match(catalog.updates[11].title,/主动撤回/)
+  assert.match(updates.get('#0091').title,/深圳羁绊.*全图/)
+  assert.match(updates.get('#0090').title,/破产淘汰.*阶梯涨租/)
+  assert.match(updates.get('#0089').title,/福袋.*扣钱.*空袋/)
+  assert.match(updates.get('#0088').title,/HD-2D/)
+  assert.match(updates.get('#0087').title,/棋子图鉴/)
+  assert.match(updates.get('#0086').title,/全部道具.*交易.*福袋/)
+  assert.match(updates.get('#0085').title,/主动撤回/)
   assert(catalog.rules.some(r=>r.summary.includes('第 32 轮扣 570')))
   assert(catalog.rules.some(r=>r.summary.includes('地产按城市分组')))
   assert.equal(catalog.signatures.length,32)
@@ -1756,17 +1769,121 @@ test('a resumed journal counts actual rent once and keeps the pre-debit tiebreak
   assert.equal(JSON.parse(situation(c,[])).终局决胜,undefined)
 })
 
-test('a final-round gift can leave a debt and the observer still sees the hold alternative',()=>{
+test('finale gift warnings and decision context follow the connected server, including reconnects',t=>{
   const {c,p,q,g}=finalTable('roll',0)
-  g.finale.canHold=true
+  const dir=mkdtempSync(join(tmpdir(),'friends-finale-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  c.journal=new Journal(dir,c,assert.fail)
+  g.finale={start:25,canHold:true}
+  delete g.liquidation
   p.items=['gift']
-  const open=o=>o.cmd?.action==='use' && o.cmd.item==='gift'
-  assert.match(choices(c).find(open).label,/可能产生欠款/)
-  assert.ok(!choices(c,{manual:false}).some(open))
-  g.turn=1
-  q.cash=280
   q.items=['gift']
-  const report=observeWait(c,Date.now()-4000)
-  assert.match(quickHint(report),/福袋.*欠款.*轮末/)
-  assert.ok(report.当前选项.some(s=>s.includes('收手')))
+  p.cash=q.cash=280
+  const open=o=>o.cmd?.action==='use' && o.cmd.item==='gift'
+  const oldVersion=catalog.updates.find(u=>u.id==='#0099').version
+  for(const [release,policy] of [
+    [catalog.release,'immediate'],...[95,96,97,98,99].map(iteration=>[{iteration},'deferred']),
+    [{version:oldVersion},'deferred'],[undefined,'unknown'],[{version:'unknown'},'unknown'],
+    [{version:catalog.release.version},'immediate']
+  ]) {
+    c.release=release
+    g.turn=0
+    const warning=policy==='deferred'?/欠款/:policy==='unknown'?/可能.*(?:破产|出局)/:/立即出局|破产/
+    const gift=choices(c).find(open)
+    assert.ok(gift.risk)
+    assert.match(gift.label,warning)
+    const actions=choices(c,{manual:false})
+    assert.ok(!actions.some(open))
+    const model=compactState(situation(c,actions),actions.length,{},{}).data
+    assert.match(model.终局决胜.规则,warning)
+    const guidance=model.百科.相关规则.join(' ')
+    assert.match(guidance,warning)
+    const text=gift.label+model.终局决胜.规则+guidance
+    if(policy==='immediate') {
+      assert.match(model.终局决胜.规则,/租金.*快递.*立即出局.*刚好付清/)
+      assert.match(model.终局决胜.规则,/净资产.*实收租金.*现金/)
+      assert.doesNotMatch(text,/欠款|补租/)
+    } else {
+      assert.doesNotMatch(text,/立即出局/)
+      if(policy==='unknown') assert.doesNotMatch(text,/欠款/)
+    }
+    g.turn=1
+    const report=observeWait(c,Date.now()-4000)
+    assert.match(quickHint(report),warning)
+    assert.ok(report.当前选项.some(s=>s.includes('收手')))
+    const idle=compactState(situation(c,[],false,null,report),0,{task:'idle'},{}).data
+    assert.match(idle.空闲观察.福袋风险,warning)
+    assert.match(idle.终局决胜.规则,warning)
+  }
+  assert.deepEqual(c.sent,[])
+})
+
+test('parcel risk uses current cash and the host rules, without predicting a future transfer',()=>{
+  const {c,p,g}=finalTable('roll',0)
+  for(const plus of [true,false]){
+    g.parcels=[{holder:p.id,plus,actionsLeft:2}]
+    const risk=()=>JSON.parse(situation(c,[])).恶作剧快递[0].风险
+    c.release=catalog.release
+    c.room.config.mode='last'
+    p.cash=plus?500:200
+    assert.equal(risk(),undefined)
+    p.cash--
+    assert.match(risk(),/若此时引爆会立即出局/)
+    for(const release of [{iteration:99},undefined]){
+      c.release=release
+      assert.equal(risk(),undefined)
+    }
+    c.release=catalog.release
+    for(const mode of ['time','rounds']){
+      c.room.config.mode=mode
+      assert.equal(risk(),undefined)
+    }
+  }
+})
+
+test('a legacy finale receipt keeps its original debt and tiebreaker when viewed on a new host',()=>{
+  const {c,p,q,g}=finalTable('over')
+  g.winners=[q.id]
+  p.out=true
+  g.finale.bill={round:25,fee:262,byMerit:true,basis:'无其他欠款',rows:[
+    {id:q.id,cash:20,net:120,rent:50,paid:20},
+    {id:p.id,cash:-75,net:315,rent:80,paid:0}]}
+  const result=JSON.parse(situation(c,[]))
+  assert.equal(result.终局决胜.判胜依据,'无其他欠款')
+  assert.equal(result.终局决胜.我的实付,0)
+  assert.equal(result.终局决胜.轮末账单[1].扣费前现金,-75)
+  assert.deepEqual(result.赛后.终局决胜,result.终局决胜)
+})
+
+test('an immediate parcel knockout ends the match without reusing the last shared upkeep bill',t=>{
+  const {c,p,q,u,g}=finalTable('over')
+  const dir=mkdtempSync(join(tmpdir(),'friends-final-parcel-'))
+  t.after(()=>rmSync(dir,{recursive:true,force:true}))
+  c.journal=new Journal(dir,c,()=>{})
+  g.round=30
+  p.out=u.out=true
+  p.cash=u.cash=0
+  q.cash=29
+  g.plots={}
+  g.worth={[p.id]:0,[q.id]:29,[u.id]:0}
+  g.winners=[q.id]
+  g.ranking=[q.id,p.id,u.id]
+  g.cues=[{kind:'unbox',actor:p.id,amount:14,detail:'parcelPlus'}]
+  g.finale={start:29,bill:{round:29,fee:426,rows:[
+    {id:p.id,cash:440,net:440,rent:100,paid:426},
+    {id:q.id,cash:455,net:455,rent:200,paid:426}]}}
+  c.emit('update')
+  const {history,review}=c.journal.info()
+  assert.equal(history[0].closing,undefined)
+  assert.equal(history[0].worth,0)
+  assert.match(history[0].tip,/快递损失 14/)
+  assert.doesNotMatch(review.text,/决胜账单|唯一交清生活费|扣费前净资产/)
+  for(const bill of [g.finale.bill,undefined]) {
+    g.finale.bill=bill
+    const result=JSON.parse(situation(c,[]))
+    assert.equal(result.终局决胜,undefined)
+    assert.equal(result.赛后.终局决胜,undefined)
+    assert.deepEqual(result.赛后.获胜席位,[2])
+    assert.deepEqual(choices(c),[])
+  }
 })

@@ -1,6 +1,6 @@
 import { bankPrice, cost, lawyerReady, partner, rentInfo, shopPrice } from './headless.mjs'
 import { choices, liveBoard, negotiating } from './menu.mjs'
-import { closingFacts } from './finale.mjs'
+import { closingFacts, finalePayments, giftWarning } from './finale.mjs'
 
 const phases = {
   roll:'掷骰前选择道具或骰子', shop:'商店选购', path:'岔路选路', buy:'决定是否购买空地',
@@ -9,12 +9,16 @@ const phases = {
   opening:'选择天赋和骰子', order:'公布顺序', moving:'棋子移动', result:'确认结算', chance:'展示机遇', over:'赛后交流'
 }
 
-export function parcels(r) {
+export function parcels(r,release) {
   const g = r.game
-  return (g?.parcels || (g?.parcel ? [g.parcel] : [])).map(pkg=>({
-    持有人席位:r.players.findIndex(o=>o.id===pkg.holder)+1, 道具:pkg.plus?'恶作剧快递 Plus':'恶作剧快递',
-    剩余行动数:pkg.actionsLeft, 到期轮次:pkg.expires, 本次行动已转手:!!pkg.passed
-  }))
+  const instant = r.config?.mode==='last' && (!g?.finale?.start || finalePayments(release)==='immediate')
+  return (g?.parcels || (g?.parcel ? [g.parcel] : [])).map(pkg=>{
+    const seat=r.players.findIndex(o=>o.id===pkg.holder)
+    const minimum=pkg.plus?500:200
+    return {持有人席位:seat+1, 道具:pkg.plus?'恶作剧快递 Plus':'恶作剧快递',
+      剩余行动数:pkg.actionsLeft, 到期轮次:pkg.expires, 本次行动已转手:!!pkg.passed,
+      风险:instant && r.players[seat]?.cash<minimum?'当前现金不足 '+minimum+'，若此时引爆会立即出局':undefined}
+  })
 }
 
 // A pending direction belongs to one seat. After rolling it belongs to the
@@ -84,8 +88,7 @@ export function observeWait(c, since) {
   }
   if (g.phase === 'roll') {
     if (menu.some(o=>o.risk && o.cmd.action==='use' && o.cmd.item==='gift')) {
-      report.福袋风险 = g.finale?.start?'福袋最多扣 300 金币，欠款会影响轮末交费和决胜顺序。':
-        '福袋最多扣 300 金币，手头现金不够，开袋可能破产。'
+      report.福袋风险 = '福袋最多扣 300 金币。'+giftWarning(g,c.release)+'。'
     }
     report.可用道具与目标 = menu.filter(o=>o.cmd.action==='use').slice(0,12).map(o=>o.label)
     if (r.config.mode==='rounds') {
@@ -102,7 +105,7 @@ export function observeWait(c, since) {
     if (p.pick || g.rollOffer || g.finale?.canHold || !report.可用道具与目标.length) report.当前选项 = menu.map(o=>o.label)
     if (p.pick) report.当前进程 = '领取道具奖励'
     if (g.rollOffer) report.当前进程 = '决定是否重掷'
-    const urgent = parcels(r).filter(x=>x.持有人席位===g.turn+1 && !x.本次行动已转手 &&
+    const urgent = parcels(r,c.release).filter(x=>x.持有人席位===g.turn+1 && !x.本次行动已转手 &&
       x.剩余行动数>0 && x.剩余行动数<=r.players.filter(o=>!o.out).length)
     if (urgent.length) {
       const targets = menu.filter(o=>o.cmd.action==='use' && o.cmd.item==='magnet').map(o=>o.cmd.value+1)
@@ -171,7 +174,7 @@ export function resultInfo(c) {
     获胜席位:winners.map(seat), 我获胜:winners.includes(c.user.id), 我的净资产:g.worth?.[c.user.id],
     我的地产数:Object.values(g.plots || {}).filter(x=>x.owner===c.user.id).length,
     名次顺序:ranking.map(id=>({席位:seat(id),净资产:g.worth?.[id],出局:r.players[seat(id)-1]?.out})),
-    终局决胜:closingFacts(r,c.me),
+    终局决胜:closingFacts(r,c.me,c.release),
     关键收支:g.highlights?.[c.user.id]?.text
   }
 }

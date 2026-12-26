@@ -153,7 +153,7 @@ export class Controller {
         code:r.code, rev:r.rev, config:r.config, private:r.private, host:r.hostId === c.user.id,
         owner:r.ownerId === c.user.id, seated:!!p, piece:p?.piece, paused:r.paused, pauseReason:r.pauseReason,
         turnUpkeep:g?.phase!=='over' && g?.turnUpkeep>0 ? g.turnUpkeep : undefined,
-        finale:closingLine(closingFacts(r,p)) || undefined, sharedFee:!!g?.finale?.start,
+        finale:closingLine(closingFacts(r,p,c.release),c.release) || undefined, sharedFee:!!g?.finale?.start,
         rentBoostPct:r.config?.mode==='last' && g?.phase!=='over' && Number.isInteger(g?.rentBoostPct) && g.rentBoostPct>0 ? g.rentBoostPct : undefined,
         phase:g?.phase || 'lobby', round:g?.round, remainingMs:Number.isFinite(limit)?Math.max(0,limit-now):null,
         mine:p && g ? {position:board?.tiles[p.pos]?.name,talent:talents[p.talent]?.[0],die:diceTypes[p.die]?.[0],

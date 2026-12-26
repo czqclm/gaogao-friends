@@ -29,7 +29,7 @@ export function situation(c, menu, social, focus, observation) {
   const project = {
     ...(!passive || observation ? c.journal?.context(observation) : {}),
     我是第几席:seat(p.id), 模式:config, 阶段:g?.phase || 'lobby', 轮次:g?.round,
-    空闲观察:observation, 恶作剧快递:parcels(r), 赛后:g?.phase==='over' ? resultInfo(c) : undefined,
+    空闲观察:observation, 恶作剧快递:parcels(r,c.release), 赛后:g?.phase==='over' ? resultInfo(c) : undefined,
     逆转未来:passive ? undefined : reverseMove(r),
     当前席位:g && g.phase!=='settle' ? g.turn+1 : undefined, 剩余步数:g?.steps, 快讯:board.news?.find(x => x.id === g?.news)?.detail,
     玩家:r.players.map(o => ({
@@ -43,7 +43,7 @@ export function situation(c, menu, social, focus, observation) {
     }),
     落点:g && [board.cities[t.city].name,t.name,t.rents],
     本轮生活费:g?.turnUpkeep || undefined,
-    终局决胜:closingFacts(r,p),
+    终局决胜:closingFacts(r,p,c.release),
     本轮租金涨幅:g?.rentBoostPct || undefined,
     交易准备剩余秒数:g?.tradePrepareUntil ? Math.max(0,Math.ceil((g.tradePrepareUntil-(r.paused?r.pausedAt:c.now()))/1000)) : undefined,
     议价期间保留主行动:negotiating(c) || undefined,
