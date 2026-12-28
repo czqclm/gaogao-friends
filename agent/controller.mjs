@@ -33,13 +33,20 @@ const diceInfo=new Map(rulesFor().bookEntries().filter(e=>e.kind==='die').map(e=
 
 // Extra display labels stay on the desktop. The model and wire menus only
 // contain their existing numbered choices, never other seats' private data.
-export function desktopMenu(menu,p) {
+export function desktopMenu(menu,p,board) {
   return publicMenu(menu).map((option,index)=>{
     const cmd=menu[index].cmd
     if (cmd?.action==='openingRoll') {
       const [name,description]=talents[p.talents?.[cmd.value]] || ['默认天赋','']
       const [die,faces]=diceTypes[cmd.item] || [cmd.item,'']
       option.opening={talent:cmd.value,name,description,die,faces,detail:diceInfo.get(cmd.item)}
+      if (cmd.starterItem) {
+        const card=board?.items?.find(it=>it.id===cmd.starterItem)
+        const info=rulesFor().bookEntries().find(it=>it.kind==='item' && it.id===cmd.starterItem)
+        option.opening.dieId=cmd.item
+        option.opening.starter={id:cmd.starterItem,name:card?.name || info?.title || cmd.starterItem,
+          detail:card?.desc || info?.summary || '',grade:info?.grade}
+      }
     }
     if (cmd?.action==='trade') option.group=cmd.nonce?'议价':'发起交易'
     if (cmd?.action==='use') option.group='使用道具'
@@ -165,7 +172,7 @@ export class Controller {
         card:g?.card && [g.card.title,g.card.prompt,g.card.description], quiz:quizView(g?.card), history:g?.log?.slice(-12),
         gestures:gestureMenu(c), canGesture:c.canGesture,
         canSticker:c.canSticker, chats:c.chats.slice(-15), trade:receivedTrade(c), trades:publicTrades(c),
-        options:ui?desktopMenu(choicesNow,p):publicMenu(choicesNow)
+        options:ui?desktopMenu(choicesNow,p,board):publicMenu(choicesNow)
       },
       invites:c ? [...c.invites.values()].filter(m => m.until > Date.now()).map(({code,from,watch}) => ({code,from,watch})) : [],
       events:this.events.slice(-12)

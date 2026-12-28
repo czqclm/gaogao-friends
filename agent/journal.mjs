@@ -49,6 +49,9 @@ function retrieve(c, book, observation) {
     const route = e.key==='item:reverse' && g?.phase==='path' && g.reverse
     const detail = route ? e.details.find(d=>d.label==='反向选路')?.text : undefined
     let details = legacyRent ? e.details.filter(d=>!d.text.includes('阶梯涨租') && d.label!=='阶梯涨租' && d.label!=='租金上限') : e.details
+    // The inventory section explains use, not the initial draw. Don't
+    // suggest a new draft once play has started or on legacy saves.
+    if (!c.me?.itemOffers?.length) details=details.filter(d=>d.label!=='开局道具')
     if (finalePayments(c.release)!=='immediate') {
       details=details.filter(d=>d.label!=='破产淘汰' && !(e.id==='gift' && d.label==='风险'))
     }
@@ -146,7 +149,7 @@ export class Journal {
     const {at,rev,phase,trigger,source,status,elapsed,choice,usage} = record
     this.write({at,rev,phase,trigger,source,status,elapsed,choice,usage,pricing:record.pricing,
       purpose:record.purpose,cancelReason:record.cancelReason,
-      action:record.command && {action:record.command.action,item:record.command.item,value:record.command.value},
+      action:record.command && {action:record.command.action,item:record.command.item,value:record.command.value,starterItem:record.command.starterItem},
       spoke:!!record.sent})
   }
   begin(r) {

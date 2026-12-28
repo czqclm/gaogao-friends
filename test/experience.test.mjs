@@ -222,6 +222,35 @@ test('the two-step talent and die picker uses the original legal choice number',
   assert.match(picker.render({...r,rev:4}),/ABC123\/4\/4"/)
 })
 
+test('manual opening keeps all three selections while another seat confirms',async t=>{
+  const {c,sent,slots:[slot]}=session(t)
+  Object.assign(c.me,{talents:['rich','banker','architect','lucky'],diceOffers:['steady','normal','fast'],
+    itemOffers:['reverse','gift','parcelPlus']})
+  c.room.game.phase='opening'
+  c.room.game.opening={[c.me.id]:{rolls:[]}}
+  const picker=new ManualMenu(String,(_type,title,value)=>value+' '+title)
+  const current=()=>slot.status(true).room
+  const initial=picker.render(current())
+  assert.equal((initial.match(/data-talent=/g)||[]).length,4)
+  assert.equal((initial.match(/data-die=/g)||[]).length,3)
+  assert.equal((initial.match(/data-starter=/g)||[]).length,3)
+  assert.match(initial,/确认并掷双骰.*富二代.*稳健.*逆转未来/)
+  for (const select of [{starter:'parcelPlus'},{die:'fast'},{talent:'1'}]) {
+    picker.select(select)
+    picker.render(current())
+  }
+  assert.deepEqual(sent,[])
+  c.room.rev++
+  const room=current(),html=picker.render(room)
+  assert.match(html,/ABC123\/2\/18 确认并掷双骰.*银行家.*极速.*恶作剧快递 Plus/)
+  assert.match(html,/45%/)
+  assert.equal((html.match(/确认并掷双骰/g)||[]).length,1)
+  await slot.invoke('act',{code:room.code,rev:room.rev,choice:18,label:room.options[17].label})
+  assert.deepEqual(sent.map(({item,value,starterItem})=>[item,value,starterItem]),[['fast',1,'parcelPlus']])
+  c.room.game.opening[c.me.id].rolls=[[3,4]]
+  assert.equal(picker.render(current()),'')
+})
+
 test('risky offers need a separate confirmation which cannot survive a revision change',()=>{
   const picker=new ManualMenu(String,(type,title,value)=>type+'!'+title+'!'+value)
   const options=desktopMenu([{cmd:{action:'roll'},label:'掷骰'},{cmd:{action:'trade',nonce:'private'},label:'高风险报价',risk:true}])

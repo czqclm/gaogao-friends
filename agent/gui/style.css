@@ -578,10 +578,14 @@ dialog::backdrop{background:rgb(20 18 35/.43);backdrop-filter:blur(3px)}
 #manual .risk-confirm .trade-risk{background:var(--primary);color:white}
 .pick-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px;font-weight:600;flex-wrap:wrap;margin:12px 0 8px}
 .pick-heading:first-child{margin-top:0}
-.opening-talents,.opening-dice{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
-#manual :is(.opening-talents,.opening-dice) button{flex-direction:column;align-items:stretch;justify-content:flex-start;line-height:1.45;gap:4px;padding:11px;overflow-wrap:anywhere}
-#manual .opening-talents [aria-pressed=true]{background:var(--lilac);border-color:var(--violet);color:var(--violet)}
-.opening-talents [aria-pressed=true] b:after{content:'✓';float:right}
+.opening-talents,.opening-dice,.opening-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+#manual :is(.opening-talents,.opening-dice,.opening-items) button{flex-direction:column;align-items:stretch;justify-content:flex-start;line-height:1.45;gap:4px;padding:11px;overflow-wrap:anywhere}
+#manual :is(.opening-talents,.opening-dice,.opening-items) [aria-pressed=true]{background:var(--lilac);border-color:var(--violet);color:var(--violet)}
+:is(.opening-talents,.opening-dice,.opening-items) [aria-pressed=true] b:after{content:'✓';float:right}
+.opening-items{grid-template-columns:repeat(3,minmax(0,1fr))}
+#manual .opening-items button{gap:1px;padding:8px 10px}
+#manual .starter-rule{color:var(--muted);font-size:13px;line-height:1.55;margin:8px 0}
+#manual .opening-confirm button{width:100%;white-space:normal;line-height:1.5;padding-block:9px}
 .opening-dice span{font-size:14px;color:var(--accent);font-variant-numeric:tabular-nums;letter-spacing:.04em}
 #settlement{margin-top:14px;background:linear-gradient(110deg,var(--mint),var(--paper));border-color:var(--line);padding:16px 20px}
 #settlement img{width:50px;height:50px}
@@ -621,8 +625,8 @@ dialog::backdrop{background:rgb(20 18 35/.43);backdrop-filter:blur(3px)}
   #modelSummary{margin-bottom:16px;min-height:56px;padding-block:9px}
   #controlPanel .range{margin-top:8px}
   .seating-heading{padding-top:14px;margin-top:14px}
-  .opening-talents,.opening-dice{gap:5px}
-  #manual :is(.opening-talents,.opening-dice) button{padding:7px;gap:2px}
+  .opening-talents,.opening-dice,.opening-items{gap:5px}
+  #manual :is(.opening-talents,.opening-dice,.opening-items) button{padding:7px;gap:2px}
   #manual .pick-heading{margin:6px 0}
   #gamePanel .pilot .grow{flex-basis:110px}
   #gamePanel .pilot button{flex:0 0 auto;font-size:12px}

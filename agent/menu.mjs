@@ -254,6 +254,17 @@ function tradeMenu(s,menu,manual) {
   }
 }
 
+// Prefer flexible starters. A parcel that cannot mature in a short game
+// stays available to the human and model, but ranks last for local play.
+function starterScore(id,config) {
+  if (!id) return 0
+  if (config.mode==='rounds' && config.rounds<=(id==='parcelPlus'?5:id==='parcel'?3:0)) return -2
+  if (['remote','reflect','counter','guard'].includes(id)) return 3
+  if (['gift','tax','steal','copy','boots','double','reroll','summon','sendHospital','parcelPlus'].includes(id)) return 2
+  if (['shuffle','deed','downgrade','rally','forceAuction','cleanse'].includes(id)) return 0
+  return 1
+}
+
 export function choices(c,{manual=true,trades=true}={}) {
   const r = c.room, g = r?.game, p = c.me, now = c.now()
   const menu = []
@@ -287,13 +298,20 @@ export function choices(c,{manual=true,trades=true}={}) {
   if (g.phase==='liquidate' || g.phase==='settle') return saleChoices(s,manual)
   if (g.phase === 'opening') {
     if (!g.opening?.[p.id] || g.opening[p.id].rolls?.length) return []
+    // Old hosts, including previously dealt saves, have no item draft.
+    const starters=p.itemOffers?.length ? p.itemOffers : [undefined]
     for (const [value, id] of (p.talents?.length ? p.talents : ['默认']).entries()) {
       for (const item of p.diceOffers?.length ? p.diceOffers : Object.keys(diceTypes)) {
         const talent = talents[id]?.[0] || id
         const record = c.journal?.opening(id,item)
         const hint = record ? ' · 同模式 '+record.games+' 局 '+record.wins+' 胜' : ''
-        add(talent + ' · ' + dieName(item)+hint, 'openingRoll', { item, value },
-          (['rich','architect','banker'].includes(id) ? 4 : 0) + (item === 'steady' ? 2 : 0)+(record?.weight || 0))
+        const score=(['rich','architect','banker'].includes(id) ? 4 : 0) + (item === 'steady' ? 2 : 0)+(record?.weight || 0)
+        for (const starterItem of starters) {
+          const die=starterItem ? diceTypes[item]?.[0] || item : dieName(item)
+          const card=starterItem ? ' · '+itemName(board,starterItem) : ''
+          add(talent+' · '+die+card+hint, 'openingRoll',
+            {item,value,...(starterItem ? {starterItem} : {})},score+starterScore(starterItem,r.config))
+        }
       }
     }
   } else if (g.phase === 'ballot') {

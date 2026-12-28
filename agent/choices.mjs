@@ -59,6 +59,11 @@ export function situation(c, menu, social, focus, observation) {
       升级抵扣:p.buildCredit,购物抵扣:p.shopCredit,减半:p.halve,遥控:p.remoteDice,翻倍:g.double,加步:g.boost} : undefined,
     防御:g?.defense && item(g.defense.item),
     天赋候选:g?.phase==='opening' ? p.talents?.map(id => talents[id]) : undefined,
+    移动骰候选:g?.phase==='opening' && p.itemOffers?.length ? p.diceOffers?.map(id=>diceTypes[id]) : undefined,
+    道具候选:g?.phase==='opening' && p.itemOffers?.length ? p.itemOffers.map(id=>{
+      const card=board.items.find(it=>it.id===id)
+      return [item(id),card?.desc]
+    }) : undefined,
     卡片:quiz ? {名称:quiz.title,题材:quiz.topic,难度:quiz.level,题目:quiz.prompt,奖惩:quiz.stakes} :
       card && [card.title,card.description,c.memory,card.prompt,card.lastChoice,card.dice,card.reward,card.penalty],
     动态:g?.log?.slice(passive?-2:-5),

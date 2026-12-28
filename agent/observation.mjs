@@ -6,7 +6,7 @@ const phases = {
   roll:'掷骰前选择道具或骰子', shop:'商店选购', path:'岔路选路', buy:'决定是否购买空地',
   buyout:'考虑收购', upgrade:'选择升级或拍卖', challenge:'挑战答题', chanceChoice:'机遇选择',
   prize:'选择奖励', defense:'等待防御', jailed:'考虑保释', auction:'等待竞价', ballot:'等待全桌投票',
-  opening:'选择天赋和骰子', order:'公布顺序', moving:'棋子移动', result:'确认结算', chance:'展示机遇', over:'赛后交流'
+  opening:'选择开局搭配', order:'公布顺序', moving:'棋子移动', result:'确认结算', chance:'展示机遇', over:'赛后交流'
 }
 
 export function parcels(r,release) {

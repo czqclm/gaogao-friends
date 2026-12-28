@@ -24,7 +24,7 @@ function flag(field,key,value) {
 function attr(field,key,value) {
   if (field.getAttribute?.(key)!==String(value)) field.setAttribute(key,String(value))
 }
-const phase = {lobby:'准备中',paused:'已暂停',playing:'进行中',opening:'选择天赋与骰子',order:'开局排序',roll:'准备掷骰',ballot:'全员投票',
+const phase = {lobby:'准备中',paused:'已暂停',playing:'进行中',opening:'选择开局搭配',order:'开局排序',roll:'准备掷骰',ballot:'全员投票',
   moving:'移动中',path:'选择路线',chance:'机遇卡',chanceChoice:'机遇选择',challenge:'挑战卡',prize:'挑战奖励',buy:'买地',buyout:'收购',
   upgrade:'升级',shop:'商店',auction:'拍卖',defense:'防御',jailed:'停留',liquidate:'紧急变卖',settle:'决胜结算',result:'事件结算',over:'已结算'}
 const pauseReasons={offline:'等待离线玩家重连',manual:'房主暂停了对局',away:'等待房主恢复对局'}
@@ -65,7 +65,7 @@ function renderSidebar() {
     !r.seated?['当前为观战席','你可以参与聊天。准备房有空位时，可申请上台并选棋子。']:
     r.phase==='over'?['对局结束','展开「对局复盘」查看关键收支和下局建议。复盘按游戏账号分开保存。']:
     ai.quiet?['本局静默中','自动发言、表情和建议已暂停，你仍可手动发送消息。恢复互动后沿用滑块设置。']:
-    r.phase==='lobby'?[r.host?'你是房主':'等待开局',r.host?'选好棋子、凑齐 3 席后点「房主开局」。开始接管只控制你自己的席位。':'可以先开启接管。开局后，AI 会为你选天赋和骰子。']:
+    r.phase==='lobby'?[r.host?'你是房主':'等待开局',r.host?'选好棋子、凑齐 3 席后点「房主开局」。开始接管只控制你自己的席位。':'可以先开启接管。开局后，AI 会为你选择天赋、移动骰和可选的道具。']:
     ai.active?['想自己操作？','点「暂停接管」取回操作权。只想让 AI 安静玩，可以点「本局静默」。']:
     ['轮到你时','看牌桌上的可选操作和倒计时。接管后，AI 的选择和依据会显示在「决策记录」里。']
   setText('tipTitle',tip[0])
@@ -1357,11 +1357,12 @@ document.addEventListener('click', e => {
     renderRooms()
     return
   }
-  if (b.dataset.talent!==undefined || b.dataset.group || b.dataset.risk!==undefined) {
+  const pickerKey=['talent','die','starter','group'].find(k=>b.dataset[k]!==undefined)
+  if (pickerKey || b.dataset.risk!==undefined) {
     manualMenu.select(b.dataset)
     update('manual',manualMenu.render(state.room))
     const selector=b.dataset.risk!==undefined ? (b.dataset.risk==='0'?'[data-risk]':'.risk-confirm button') :
-      b.dataset.talent!==undefined ? '[data-talent][aria-pressed="true"]' : '[data-group][aria-pressed="true"]'
+      '[data-'+pickerKey+'][aria-pressed="true"]'
     $('manual').querySelector(selector)?.focus({preventScroll:true})
     return
   }

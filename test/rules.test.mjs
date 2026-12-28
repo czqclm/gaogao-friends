@@ -53,7 +53,7 @@ function table(phase='roll',turn=0) {
 
 test('bundled public catalogue is data only, with unique keys and public announcements',()=>{
   assert.deepEqual(readdirSync(new URL('../game/',import.meta.url)), ['catalog.json'])
-  assert.deepEqual(catalog.release,{edition:'#0100',iteration:100,version:'V20261227_01_PUBLISH'})
+  assert.deepEqual(catalog.release,{edition:'#0102',iteration:102,version:'V20261228_02_PUBLISH'})
   assert.equal(handbook().size,141)
   assert.equal(catalog.book.length,handbook().size)
   assert.equal(catalog.updates[0].id,catalog.release.edition)
@@ -69,18 +69,23 @@ test('bundled public catalogue is data only, with unique keys and public announc
   assert(catalog.rules.some(r=>r.title==='阶梯涨租' && /16 轮.*5%.*26 轮.*30%.*340/.test(r.summary)))
   assert(catalog.tips.some(t=>/生活费旁.*租金涨幅/.test(t.summary)))
   assert(handbook().get('item:doubleRent').details.some(d=>/无法再提高.*不可选/.test(d.text)))
-  assert.equal(catalog.rules.length,85)
-  assert.equal(catalog.tips.length,75)
+  assert.equal(catalog.rules.length,86)
+  assert.equal(catalog.tips.length,77)
+  assert(catalog.rules.some(r=>r.title==='开局比点' && /37 种.*互不重复.*神偷.*25 秒/.test(r.summary)))
+  assert(catalog.book.filter(e=>e.kind==='item').every(e=>e.details.some(d=>d.label==='开局道具' && d.text.includes('等概率'))))
   assert(catalog.rules.some(r=>r.title==='四城羁绊奖励' && /深圳.*全图.*八折.*六折.*强购.*拍卖.*自由交易/.test(r.summary)))
   assert(catalog.tips.some(t=>/深圳羁绊/.test(t.title) && /梅田.*240.*192.*160.*96/.test(t.detail)))
   assert(handbook().get('item:permit').details.some(d=>/深圳羁绊.*全图.*六折/.test(d.text)))
   assert(handbook().get('land:1').details.some(d=>/全图.*六折.*八折/.test(d.text)))
-  assert.equal(catalog.updates.length,97)
+  assert.equal(catalog.updates.length,99)
   const updates=new Map(catalog.updates.map(u=>[u.id,u]))
   assert.equal(updates.size,catalog.updates.length)
   assert.ok(catalog.updates.every((u,i,all)=>/^#\d{4}$/.test(u.id) && (!i || u.id<all[i-1].id)))
   assert.deepEqual(['#0100','#0099','#0098','#0097','#0096','#0095','#0094','#0093'].map(id=>updates.get(id).important),
     [true,false,false,false,false,true,true,false])
+  assert.equal(updates.get('#0102').important,true)
+  assert.match(updates.get('#0102').title,/开局道具三选一.*37/)
+  assert.match(updates.get('#0101').title,/道具.*音效/)
   assert.match(updates.get('#0100').title,/终局决胜.*租金.*快递.*出局/)
   assert(catalog.rules.some(r=>r.title==='收手或继续' && /租金.*快递.*立即出局.*实际支付/.test(r.summary)))
   assert(catalog.rules.some(r=>r.title==='全员不足' && /净资产.*实收租金.*现金.*双骰/.test(r.summary) && !r.summary.includes('欠款')))
@@ -336,6 +341,39 @@ test('opening uses only supplied choices, and expired, paused or unowned seats c
   c.room.paused=false
   c.time=g.deadline
   assert.deepEqual(choices(c),[])
+})
+
+test('opening cards are private choices and only a legal triple can be submitted',async()=>{
+  const {c,p,q,g}=table('opening')
+  g.opening={[p.id]:{rolls:[]}}
+  p.talents=['architect','banker','medic','comeback']
+  p.diceOffers=['fast','normal','steady']
+  p.itemOffers=['permit','parcelPlus','remote']
+  q.itemOffers=['freeze','steal','counter']
+  const menu=choices(c)
+  assert.equal(menu.length,36)
+  assert.equal(new Set(menu.map(o=>JSON.stringify(o.cmd))).size,36)
+  assert.deepEqual(menu[35].cmd,{action:'openingRoll',item:'steady',value:3,starterItem:'remote'})
+  const state=situation(c,menu)
+  const {data}=compactState(state,menu.length,{}, {})
+  assert.deepEqual(data.道具候选.map(row=>row[0]),['城市建设许可证','恶作剧快递 Plus','遥控骰子'])
+  assert.match(data.道具候选[1][1],/45%/)
+  assert.equal(data.移动骰候选.length,3)
+  assert.deepEqual(data.选项,publicMenu(menu))
+  assert.doesNotMatch(state,/资产冻结卡|偷窃卡|反制卡|wire-id-/)
+  assert.equal(localChoice(menu).cmd.starterItem,'remote')
+  await play(c,c.room.rev,menu[35])
+  assert.equal(c.sent[0].starterItem,'remote')
+  p.itemOffers=['copy','guard','tax']
+  await assert.rejects(play(c,c.room.rev,menu[35]),/局面已变化/)
+  assert.equal(c.sent.length,1)
+  p.itemOffers=['parcelPlus','parcel','deed']
+  c.room.config.rounds=3
+  assert.equal(localChoice(choices(c)).cmd.starterItem,'deed')
+  delete p.itemOffers
+  assert.equal(choices(c).length,12)
+  assert(choices(c).every(o=>!Object.hasOwn(o.cmd,'starterItem')))
+  assert.equal(JSON.parse(situation(c,choices(c))).道具候选,undefined)
 })
 
 test('inventory, defenses, roadblocks and branch previews use the actual snapshot',()=>{
@@ -1483,6 +1521,29 @@ test('advice in flight cannot post after disabling it, switching turns, or pausi
     await run
     assert.deepEqual(c.sent,[])
   }
+})
+
+test('model-selected opening equipment reaches the game and the private turn record',async t=>{
+  const {c,g,p}=table('opening')
+  g.opening={[p.id]:{rolls:[]}}
+  p.talents=['rich','collector','lawyer','architect']
+  p.diceOffers=['odd','normal','fast']
+  p.itemOffers=['gift','guard','reverse']
+  let sentCount
+  const pilot=pilotFor(t,c,mockModel,()=>0,async(_cfg,_key,state,count)=>{
+    sentCount=count
+    const view=JSON.parse(state)
+    return {choice:view.选项.find(o=>/建筑大师.*极速.*逆转未来/.test(o.label)).choice,text:''}
+  })
+  g.deadline=c.time+2500
+  await pilot.tick()
+  assert.equal(sentCount,36)
+  assert.equal(c.sent.length,1)
+  const {action,item,value,starterItem}=c.sent[0]
+  assert.deepEqual({action,item,value,starterItem},{action:'openingRoll',item:'fast',value:3,starterItem:'reverse'})
+  assert.equal(pilot.records[0].command.starterItem,'reverse')
+  assert.equal(pilot.records[0].choice,36)
+  assert.match(pilot.records[0].action,/逆转未来/)
 })
 
 test('opening waits for simultaneous choices, but deadlines stay responsive',async t=>{

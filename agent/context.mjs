@@ -56,7 +56,7 @@ function idle(input) {
 }
 
 function strategy(input) {
-  const {恶作剧快递,剩余步数,快讯,地产,落点,议价期间保留主行动,公开报价,收到报价,经营,防御,天赋候选,卡片} = input
+  const {恶作剧快递,剩余步数,快讯,地产,落点,议价期间保留主行动,公开报价,收到报价,经营,防御,天赋候选,移动骰候选,道具候选,卡片} = input
   // The ledger and the event feed overlap. Keep the latest evidence once,
   // without trimming the card itself (which may contain a multi-step puzzle).
   const updates = input.动态?.slice(-2) || []
@@ -65,7 +65,7 @@ function strategy(input) {
     百科:knowledge(input.百科), 经验:input.经验, 玩家:players(input.玩家),
     逆转未来:input.逆转未来,
     恶作剧快递:恶作剧快递?.length ? 恶作剧快递 : undefined, 剩余步数, 快讯,
-    地产:地产?.length ? 地产 : undefined, 落点, 议价期间保留主行动, 公开报价, 收到报价, 经营, 防御, 天赋候选, 卡片,
+    地产:地产?.length ? 地产 : undefined, 落点, 议价期间保留主行动, 公开报价, 收到报价, 经营, 防御, 天赋候选, 移动骰候选, 道具候选, 卡片,
     可交易道具:input.可交易道具, 交易定价:input.交易定价, 交易准备:input.交易准备, 交易准备剩余秒数:input.交易准备剩余秒数,
     生活费:input.生活费, 本轮生活费:input.本轮生活费, 本轮租金涨幅:input.本轮租金涨幅, 终局决胜:input.终局决胜,
     动态:updates.length ? updates : undefined, 近期事件:extra

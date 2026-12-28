@@ -35,7 +35,7 @@ function explainLocal(menu,entry) {
   if (!entry) return '根据最近的房间互动决定是否回应。'
   if (menu.length === 1) return '当前只有一项可执行操作。'
   const explanations = {
-    openingRoll:'优先选择能带来稳定收益的天赋和移动骰。',
+    openingRoll:entry.cmd?.starterItem ? '搭配天赋与移动骰，优先携带方便走位、抵挡攻击或尽早使用的道具。' : '优先选择能带来稳定收益的天赋和移动骰。',
     use:'优先使用能直接获益或提供保护的道具，再掷骰。',
     roll:'没有更优先使用的道具，直接掷骰。',
     hold:'手头现金足够交费，收手可以避开本次移动的风险。',
@@ -400,8 +400,8 @@ export class Pilot {
         record.choice = options.indexOf(entry)+1
         if (entry.pricing) record.pricing = entry.pricing
         if (entry.cmd) {
-          const {action,item,value} = entry.cmd
-          record.command = {action,item,value}
+          const {action,item,value,starterItem} = entry.cmd
+          record.command = {action,item,value,...(starterItem ? {starterItem} : {})}
         }
         record.action = entry.label
         record.status = '提交中'
